@@ -20,6 +20,5 @@
     <PackageReference Include="PdfPig" Version="0.1.16" />
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <ProjectReference Include="../IndicoInk.Core/IndicoInk.Core.csproj" />
-    <Content Include="Assets/indicoink.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
