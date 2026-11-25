@@ -1,0 +1,80 @@
+using IndicoInk.Core;
+using System.Runtime.InteropServices;
+using Windows.Data.Pdf;
+using Windows.Graphics.Imaging;
+using Windows.Storage;
+using Windows.Storage.Streams;
+
+namespace IndicoInk;
+
+internal sealed class Slides(Library library, Network network)
+{
+    public async Task<string> Fetch(Book book,Material material,CancellationToken ct,Action<long,long?>? progress=null)
+    {
+        var path=library.CachePath(book);
+        if(File.Exists(path)) return path;
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+        var temp=path+"."+Guid.NewGuid().ToString("N");
+        var input=temp+(material.IsPowerPoint && !material.IsGoogle ? (material.Url.EndsWith(".ppt",StringComparison.OrdinalIgnoreCase)?".ppt":".pptx") : ".pdf");
+        var converted=temp+".converted.pdf";
+        try
+        {
+            var url=Links.GoogleExport(material.Url) ?? Links.Https(material.Url) ?? throw new InvalidDataException("Unsupported slide URL.");
+            await using(var file=new FileStream(input,FileMode.CreateNew,FileAccess.Write,FileShare.None,65536,true))
+                await network.Read(url,Links.Event(book.Event),file,500_000_000,ct,progress);
+            if(!input.EndsWith(".pdf"))
+            {
+                await ConvertPowerPoint(input,converted);
+                ct.ThrowIfCancellationRequested();
+            }
+            var ready=File.Exists(converted)?converted:input;
+            var pdf=await Open(ready);
+            if(pdf.PageCount==0) throw new InvalidDataException("The downloaded slide deck is empty.");
+            ct.ThrowIfCancellationRequested();
+            if(!File.Exists(path)) File.Move(ready,path);
+            return path;
+        }
+        finally {File.Delete(input);File.Delete(converted);}
+    }
+    private static Task ConvertPowerPoint(string source,string target)
+    {
+        var done=new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var thread=new Thread(()=>
+        {
+            dynamic? app=null, decks=null, deck=null;
+            try
+            {
+                var type=Type.GetTypeFromProgID("PowerPoint.Application") ?? throw new InvalidOperationException("Install Microsoft PowerPoint to convert this presentation to PDF.");
+                app=Activator.CreateInstance(type)!;
+                var security=app.AutomationSecurity;
+                try {app.AutomationSecurity=3; decks=app.Presentations; deck=decks.Open(source,-1,0,0);}
+                finally {app.AutomationSecurity=security;}
+                deck.SaveAs(target,32);
+                done.SetResult();
+            }
+            catch(Exception e){done.TrySetException(e);}
+            finally
+            {
+                if(deck!=null) {try{deck.Close();}catch(COMException){} Marshal.FinalReleaseComObject(deck);}
+                if(decks!=null) Marshal.FinalReleaseComObject(decks);
+                if(app!=null) Marshal.FinalReleaseComObject(app);
+            }
+        }) { IsBackground=true };
+        thread.SetApartmentState(ApartmentState.STA);
+        thread.Start();
+        return done.Task;
+    }
+    public static async Task<PdfDocument> Open(string path) => await PdfDocument.LoadFromFileAsync(await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path)));
+    public static async Task<InMemoryRandomAccessStream> Render(PdfDocument pdf,int number,uint width)
+    {
+        using var page=pdf.GetPage((uint)number-1);
+        var stream=new InMemoryRandomAccessStream();
+        try
+        {
+            await page.RenderToStreamAsync(stream,new PdfPageRenderOptions {DestinationWidth=width,BitmapEncoderId=BitmapEncoder.PngEncoderId,BackgroundColor=Microsoft.UI.Colors.White,IsIgnoringHighContrast=true});
+            stream.Seek(0);
+            return stream;
+        }
+        catch {stream.Dispose();throw;}
+    }
+}
