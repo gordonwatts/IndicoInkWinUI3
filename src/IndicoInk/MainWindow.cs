@@ -258,8 +258,7 @@ public sealed partial class MainWindow : Window
         string heading,
         object content,
         string accept,
-        string dismiss = "Cancel",
-        TextBox? noteEditor = null
+        string dismiss = "Cancel"
     )
     {
         await dialogs.WaitAsync();
@@ -274,23 +273,7 @@ public sealed partial class MainWindow : Window
                 CloseButtonText = dismiss,
                 DefaultButton = ContentDialogButton.Close,
             };
-            bool submitted = false;
-            if (noteEditor != null)
-            {
-                d.Opened += (_, _) =>
-                {
-                    noteEditor.Focus(FocusState.Programmatic);
-                    noteEditor.SelectionStart = noteEditor.Text.Length;
-                };
-                noteEditor.PreviewKeyDown += (_, e) =>
-                {
-                    var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
-                    if (e.Key != VirtualKey.Enter || shift.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
-                    e.Handled = submitted = true;
-                    d.Hide();
-                };
-            }
-            return await d.ShowAsync() == ContentDialogResult.Primary || submitted;
+            return await d.ShowAsync() == ContentDialogResult.Primary;
         }
         finally
         {
@@ -356,8 +339,10 @@ public sealed partial class MainWindow : Window
         public nint Handle { get; } = handle;
     }
 
-    internal Task<string?> SavePath(string name, string extension, string? title = null)
+    internal async Task<string?> SavePath(string name, string extension, string? title = null)
     {
+        // Let the originating flyout close before entering the native dialog's modal loop.
+        await Task.Yield();
         using var picker = new System.Windows.Forms.SaveFileDialog
         {
             Title = title ?? "",
@@ -373,14 +358,11 @@ public sealed partial class MainWindow : Window
         };
         var folder = Db.Setting<string>("saveDirectory");
         if (folder != null && Directory.Exists(folder))
-        {
             picker.InitialDirectory = folder;
-            picker.FileName = Path.Combine(folder, picker.FileName);
-        }
         if (picker.ShowDialog(new DialogOwner((nint)Hwnd)) != System.Windows.Forms.DialogResult.OK)
-            return Task.FromResult<string?>(null);
+            return null;
         Db.Setting("saveDirectory", Path.GetDirectoryName(picker.FileName)!);
-        return Task.FromResult<string?>(picker.FileName);
+        return picker.FileName;
     }
 
     private void Show(string name)
@@ -464,6 +446,8 @@ public sealed partial class MainWindow : Window
                             )
                                 return;
                             Db.Delete(item.Url);
+                            foreach (var key in agendaOffsets.Keys.Where(k => k.Event == item.Url).ToList())
+                                agendaOffsets.Remove(key);
                             if (conference?.Url == item.Url)
                             {
                                 conference = null;
@@ -587,7 +571,6 @@ public sealed partial class MainWindow : Window
             day = "";
             talk = null;
             query = "";
-            agendaOffset = 0;
             agendaFilter = "All";
             revealTalk = null;
         }

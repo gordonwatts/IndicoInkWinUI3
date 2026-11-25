@@ -1,4 +1,4 @@
-param([string]$Configuration='Debug', [switch]$Pointer, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink)
+param([string]$Configuration='Debug', [switch]$Pointer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -Path "$PSScriptRoot/SmokePointer.cs"
@@ -98,21 +98,25 @@ function Open-Deck {
     Invoke-Control 'Tracking workshop'
     $null=Find-Control 'SlideRoll' -ById
 }
-function Export-TestTalk {
-    Invoke-Control 'Export talk'
-    $path=Join-Path $env:INDICOINK_NATIVE_DATA 'Tracking workshop.md'
-    for($i=0;$i -lt 150;$i++){
-        if([SmokePointer]::SaveDialog($proc.Id,$path)){break}
-        Start-Sleep -Milliseconds 100
+$talkFile='2026-11-24 - Native test conference - Tracking workshop notes.md'
+$eventFile='2026-11-24 - Native test conference notes.md'
+function Export-TestTalk([switch]$Event,[switch]$Cancel) {
+    $name=if($Event){$eventFile}else{$talkFile}
+    if($Event){Invoke-Control 'Conference actions'}
+    $command=if($Event){'Export event notes'}else{'Export talk'}
+    $saveDialog=[SmokePointer]::CheckSaveDialog($proc.Id,$name,$Cancel.IsPresent)
+    Invoke-Control $command
+    $saveDialog.GetAwaiter().GetResult() | Out-Null
+    $path=Join-Path $env:INDICOINK_NATIVE_DATA $name
+    if($Cancel){
+        if(Test-Path $path){throw 'Cancel unexpectedly created an export.'}
+        return
     }
     for($i=0;$i -lt 100;$i++){if((Test-Path $path) -and (Get-Item $path).Length -gt 1000){break};Start-Sleep -Milliseconds 100}
     if(!(Test-Path $path)){
-        $tops=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$proc.Id))
-        foreach($top in $tops){
-            Write-Output ("Test window: "+$top.Current.Name+" "+$top.Current.ClassName)
-            $texts=$top.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Text))
-            $texts | ForEach-Object {$_.Current.Name} | Select-Object -Last 14 | Write-Output
-        }
+        $controls=$win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+        $names=$controls | ForEach-Object { $_.Current.Name } | Where-Object {$_} | Select-Object -Last 20
+        throw "No export at $path. Visible controls: $($names -join ', ')"
     }
     return [IO.File]::ReadAllText($path)
 }
@@ -126,6 +130,59 @@ try {
     $timer.Stop()
     $proc.Refresh()
     Write-Output ("Library ready {0} ms, working set {1:N1} MiB, private bytes {2:N1} MiB" -f $timer.ElapsedMilliseconds,($proc.WorkingSet64/1MB),($proc.PrivateMemorySize64/1MB))
+    if($ExportDialogs){
+        Open-Deck
+        Invoke-Control 'Text'
+        Invoke-Control 'Place text on page 1'
+        $editor=Find-Control 'Note text on page 1'
+        $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Export dialog check')
+        (Find-Control 'Pen').SetFocus()
+        $null=Find-Control 'Export dialog check'
+        Export-TestTalk -Cancel
+        $talkMarkdown=Export-TestTalk
+        Invoke-Control 'Back to agenda'
+        $conferenceMarkdown=Export-TestTalk -Event
+        if ($talkMarkdown -notmatch '### Slide 1' -or $conferenceMarkdown -notmatch '### Slide 1'){throw 'Saved export missing annotation.'}
+        Write-Output 'PASS Cancel and unchanged talk and conference filename suggestions in Windows.'
+        return
+    }
+    if($TextGestures){
+        Open-Deck
+        Set-TestSize 1080 800
+        Invoke-Control 'Text'
+        $paper=(Find-Control 'SlidePage1' -ById).Current.BoundingRectangle
+        $roll=(Find-Control 'SlideRoll' -ById).Current.BoundingRectangle
+        $x=[int]($paper.Left+$paper.Width*.24)
+        $y=[int]($roll.Top+$roll.Height*.35)
+        [SmokePointer]::Click($proc.MainWindowHandle,$x,$y)
+        $editor=Find-Control 'Note text on page 1'
+        if(!$editor.Current.HasKeyboardFocus){throw 'Clicking the page did not focus the note editor.'}
+        $bounds=$editor.Current.BoundingRectangle
+        if([Math]::Abs($bounds.Left-$x) -gt 12 -or [Math]::Abs($bounds.Top-$y) -gt 12){throw 'The note did not open at the clicked point.'}
+        $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Gesture check')
+        function Drag-Handle($label){
+            $grip=(Find-Control $label).Current.BoundingRectangle
+            [SmokePointer]::Stroke($proc.MainWindowHandle,[int]($grip.Left+$grip.Width/2),[int]($grip.Top+$grip.Height/2))
+        }
+        Drag-Handle 'Resize note on page 1'
+        if($editor.Current.BoundingRectangle.Width -le $bounds.Width+10){throw 'Dragging the resize handle did not widen the editor.'}
+        [SmokePointer]::Click($proc.MainWindowHandle,$x-25,$y+24)
+        $card=Find-Control 'Gesture check'
+        Invoke-Control 'Pen'
+        $before=$card.Current.BoundingRectangle
+        [SmokePointer]::Click($proc.MainWindowHandle,[int]($before.Left+$before.Width/2),[int]($before.Top+$before.Height/2))
+        $editor=Find-Control 'Note text on page 1'
+        $bounds=$editor.Current.BoundingRectangle
+        Drag-Handle 'Drag note on page 1'
+        if($editor.Current.BoundingRectangle.Left -le $bounds.Left+10){throw 'Dragging the move handle did not reposition the editor.'}
+        [SmokePointer]::Click($proc.MainWindowHandle,$x-25,$y+24)
+        $null=Find-Control 'Gesture check'
+        Invoke-Control 'Undo'
+        Invoke-Control 'Undo'
+        if((Find-Control 'Undo').Current.IsEnabled){throw 'The gestures created extra ink or history entries.'}
+        Write-Output 'PASS pointer placement, focus, resize, blur, move in Pen and no stray ink.'
+        return
+    }
     if($BrowserLink){
         Open-Deck
         Invoke-Control 'Next page'
@@ -164,6 +221,32 @@ try {
         if($scroll.Current.VerticallyScrollable){$scroll.SetScrollPercent(-1,60)}
         Start-Sleep -Milliseconds 450
         Capture-Review 'public-sessions'
+        if($scroll.Current.VerticallyScrollable -and (Find-Control 'Previous day').Current.IsEnabled){
+            $expected=$scroll.Current.VerticalScrollPercent
+            Invoke-Control 'Previous day'
+            Invoke-Control 'Next day'
+            function Assert-ReadingPosition {
+                $daySchedule=Find-Control 'DaySchedule' -ById
+                $restored=$daySchedule.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+                for($i=0;$i -lt 30 -and [Math]::Abs($restored.Current.VerticalScrollPercent-$expected) -gt 3;$i++){Start-Sleep -Milliseconds 100}
+                if([Math]::Abs($restored.Current.VerticalScrollPercent-$expected) -gt 3){throw "Agenda lost its scroll position. Expected $expected, got $($restored.Current.VerticalScrollPercent)."}
+                return $daySchedule
+            }
+            $timeline=Assert-ReadingPosition
+            Write-Output 'PASS returning to a conference day restores its previous reading position.'
+            $visible=$timeline.Current.BoundingRectangle
+            $buttons=$timeline.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
+            $notebook=$buttons | Where-Object {
+                $_.Current.Name -like 'Open notebook for *' -and $_.Current.BoundingRectangle.Top -gt $visible.Top -and $_.Current.BoundingRectangle.Bottom -lt $visible.Bottom
+            } | Select-Object -First 1
+            if($notebook){
+                Invoke-Element $notebook
+                $null=Find-Control 'Talk notebook'
+                Invoke-Control 'Back to agenda'
+                $null=Assert-ReadingPosition
+                Write-Output 'PASS opening a visible talk notebook and returning restores the same agenda position.'
+            }
+        }
         Set-TestSize 740 800
         Capture-Review 'public-sessions-compact'
         Write-Output "PASS public conference day navigation and responsive timetable."
@@ -195,10 +278,21 @@ try {
     Invoke-Control 'Previous day'
     Invoke-Control 'Tracking workshop'
     $null=Find-Control 'SlideRoll' -ById
-    foreach($name in @('Previous page','Next page','Add text','Page links','Notebook','Pen color','Fit')){
+    foreach($name in @('Previous page','Next page','Text','Page links','Notebook','Pen color','Fit')){
         Assert-Visible $name
     }
     Capture-Review 'slides-compact'
+    $roll=Find-Control 'SlideRoll' -ById
+    $viewBefore=$roll.Current.BoundingRectangle
+    $scrollPattern=$roll.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    Invoke-Control 'Zoom in'
+    for($i=0;$i -lt 30 -and (!$scrollPattern.Current.HorizontallyScrollable -or $scrollPattern.Current.HorizontalViewSize -gt 90);$i++){Start-Sleep -Milliseconds 100}
+    $viewAfter=$roll.Current.BoundingRectangle
+    if(!$scrollPattern.Current.HorizontallyScrollable -or $scrollPattern.Current.HorizontalViewSize -gt 90 -or [Math]::Abs($viewBefore.Width-$viewAfter.Width) -gt 2 -or [Math]::Abs($viewBefore.Height-$viewAfter.Height) -gt 2){throw 'Zoom did not enlarge the slides inside a stable viewport.'}
+    Invoke-Control 'Fit'
+    for($i=0;$i -lt 30 -and $scrollPattern.Current.HorizontallyScrollable;$i++){Start-Sleep -Milliseconds 100}
+    if($scrollPattern.Current.HorizontallyScrollable){throw 'Fit left horizontal scrolling on the page.'}
+    Write-Output 'PASS toolbar zoom enlarges the slide inside the same viewport and Fit restores its width.'
     $target=Find-Control 'Slide1Link1' -ById
     if($Pointer){
         $bounds=$target.Current.BoundingRectangle
@@ -235,44 +329,67 @@ try {
     if($Pointer){
         [SmokePointer]::Stroke($proc.MainWindowHandle,[int]($r.Left+$r.Width*.4),[int]($r.Top+$r.Height*.25))
     } else {
-        Invoke-Control 'Add text'
-        $field=Find-Control 'Text'
-        $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Native export acceptance')
-        Invoke-Control 'Save'
+        Invoke-Control 'Text'
+        $placement=Find-Control 'Place text on page 1'
+        $surface=$placement.Current.BoundingRectangle
+        if([Math]::Abs($surface.Width - $r.Width) -gt 2 -or [Math]::Abs($surface.Height - $r.Height) -gt 2){throw "Text placement does not cover the page ($surface versus $r)."}
+        Invoke-Element $placement
+        $editor=Find-Control 'Note text on page 1'
+        $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Native export acceptance')
+        (Find-Control 'Pen').SetFocus()
+        $null=Find-Control 'Native export acceptance'
+        Invoke-Control 'Pen'
+        Invoke-Control 'Native export acceptance'
+        $editor=Find-Control 'Note text on page 1'
+        $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('   ')
+        (Find-Control 'Pen').SetFocus()
+        Invoke-Control 'Native export acceptance'
+        $editor=Find-Control 'Note text on page 1'
+        $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Edited note`r`nwith a second line")
+        if($editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -notmatch 'with a second line'){throw 'The inline editor lost the second line.'}
+        Capture-Review 'inline-text-edit'
+        (Find-Control 'Pen').SetFocus()
+        Invoke-Control 'Undo'
+        Invoke-Control 'Redo'
+        Invoke-Control 'Delete note on page 1'
+        Invoke-Control 'Undo'
     }
     Start-Sleep -Milliseconds 300
-    Invoke-Control 'Undo'
-    Invoke-Control 'Redo'
+    if($Pointer){Invoke-Control 'Undo';Invoke-Control 'Redo'}
     Close-TestWindow
     Open-TestWindow
     Open-Deck
+    Export-TestTalk -Cancel
     $markdown=Export-TestTalk
     if($markdown -notmatch '### Slide 1' -or $markdown -notmatch 'data:image/png;base64,iVBOR' -or $markdown -match '### Slide 2'){throw 'Unexpected Markdown content.'}
     Write-Output 'PASS annotate, undo, redo, restart, reopen cached slides and export a single annotated page.'
-    Move-Item -LiteralPath (Join-Path $env:INDICOINK_NATIVE_DATA 'Tracking workshop.md') -Destination (Join-Path $env:INDICOINK_NATIVE_DATA 'slides-only.md')
+    Move-Item -LiteralPath (Join-Path $env:INDICOINK_NATIVE_DATA $talkFile) -Destination (Join-Path $env:INDICOINK_NATIVE_DATA 'slides-only.md')
     Invoke-Control 'Notebook'
     Set-TestSize 680 900
     $null=Find-Control 'Reference 1 / 3'
     Capture-Review 'notebook-portrait'
-    Invoke-Control 'Add text'
-    $field=Find-Control 'Text'
+    Invoke-Control 'Text'
+    Invoke-Control 'Place text on page 1'
+    $field=Find-Control 'Note text on page 1'
     $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('First notebook page')
-    Invoke-Control 'Save'
+    (Find-Control 'Pen').SetFocus()
     $null=Find-Control 'Page 1 / 2'
     Invoke-Control 'Next page'
     $null=Find-Control 'Page 2 / 2'
     Invoke-Control 'Next reference slide'
     $null=Find-Control 'Reference 2 / 3'
     Invoke-Control 'Reference slide tools'
-    Invoke-Control 'Add reference text'
-    $field=Find-Control 'Text'
+    Invoke-Control 'Reference Text'
+    Invoke-Control 'Place text on reference slide 2'
+    $field=Find-Control 'Note text on reference slide 2'
     $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Annotated from the reference pane')
-    Invoke-Control 'Save'
+    (Find-Control 'Pen').SetFocus()
     $null=Find-Control 'Annotated from the reference pane'
-    Invoke-Control 'Add text'
-    $field=Find-Control 'Text'
+    Invoke-Control 'Text'
+    Invoke-Control 'Place text on page 2'
+    $field=Find-Control 'Note text on page 2'
     $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Native notebook acceptance')
-    Invoke-Control 'Save'
+    (Find-Control 'Pen').SetFocus()
     $null=Find-Control 'Native notebook acceptance'
     $null=Find-Control 'Page 2 / 3'
     Close-TestWindow
@@ -284,6 +401,8 @@ try {
     $combined=Export-TestTalk
     if($combined -notmatch '### Note page 2' -or $combined -notmatch 'Reference slide: 1' -or $combined -notmatch 'Reference slide: 2' -or ([regex]::Matches($combined,'data:image/png;base64,')).Count -ne 4 -or $combined -notmatch '### Slide 2'){throw 'Notebook export lost a page or its slide reference.'}
     Invoke-Control 'Back to agenda'
+    $eventMarkdown=Export-TestTalk -Event
+    if($eventMarkdown -notmatch '### Note page 2'){throw 'Conference export missing written notes.'}
     Invoke-Control 'Open data for the next run'
     $null=Find-Control 'Page 1 / 1'
     Invoke-Control 'Add note page'

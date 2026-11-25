@@ -56,6 +56,9 @@ public static class SmokePointer
     static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
 
     [DllImport("user32")]
+    static extern bool IsWindow(IntPtr h);
+
+    [DllImport("user32")]
     static extern IntPtr GetDlgItem(IntPtr h, int id);
 
     delegate bool EnumProc(IntPtr hwnd, IntPtr l);
@@ -75,9 +78,6 @@ public static class SmokePointer
     [DllImport("user32")]
     static extern int GetDlgCtrlID(IntPtr h);
 
-    [DllImport("user32", CharSet = CharSet.Unicode)]
-    static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string text);
-
     static string Class(IntPtr h)
     {
         var s = new System.Text.StringBuilder(128);
@@ -85,7 +85,23 @@ public static class SmokePointer
         return s.ToString();
     }
 
-    public static bool SaveDialog(int process, string path)
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessage(IntPtr h, uint msg, IntPtr count, System.Text.StringBuilder text);
+
+    public static System.Threading.Tasks.Task CheckSaveDialog(int process, string expected, bool cancel)
+    {
+        return System.Threading.Tasks.Task.Run(() =>
+        {
+            for (int attempt = 0; attempt < 200; attempt++)
+            {
+                if (RespondToSaveDialog(process, expected, cancel)) return;
+                Thread.Sleep(100);
+            }
+            throw new TimeoutException("The expected save dialog did not appear.");
+        });
+    }
+
+    private static bool RespondToSaveDialog(int process, string expected, bool cancel)
     {
         IntPtr edit = IntPtr.Zero,
             dialog = IntPtr.Zero;
@@ -116,8 +132,17 @@ public static class SmokePointer
         );
         if (edit == IntPtr.Zero)
             return false;
-        SendMessage(edit, 12, IntPtr.Zero, path);
-        PostMessage(dialog, 0x111, new IntPtr(1), GetDlgItem(dialog, 1));
+        var buffer = new System.Text.StringBuilder(512);
+        SendMessage(edit, 13, new IntPtr(buffer.Capacity), buffer);
+        var name = buffer.ToString();
+        if (name != expected && name != System.IO.Path.GetFileNameWithoutExtension(expected))
+            throw new InvalidOperationException("Save dialog suggested '" + name + "', expected '" + expected + "'.");
+        int command = cancel ? 2 : 1;
+        if (!PostMessage(dialog, 0x111, new IntPtr(command), GetDlgItem(dialog, command)))
+            throw new InvalidOperationException("Could not respond to Save dialog.");
+        for (int attempt = 0; attempt < 200 && IsWindow(dialog); attempt++)
+            Thread.Sleep(50);
+        if (IsWindow(dialog)) throw new TimeoutException("The Save dialog did not close.");
         return true;
     }
 

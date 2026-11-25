@@ -8,7 +8,7 @@ namespace IndicoInk;
 
 public sealed partial class MainWindow
 {
-    private double agendaOffset;
+    private readonly Dictionary<(string Event, string Day), double> agendaOffsets = [];
     private string? revealTalk;
     private bool localTime;
     private string agendaFilter = "All";
@@ -122,7 +122,6 @@ public sealed partial class MainWindow
                 day = t.Day;
                 revealTalk = t.Id;
                 agendaFilter = "All";
-                agendaOffset = 0;
                 Show("Agenda");
             }
             FrameworkElement Card(Talk t)
@@ -332,7 +331,8 @@ public sealed partial class MainWindow
             }
             var scroller = Scroll(dayPanel);
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroller, "DaySchedule");
-            var restore = agendaOffset;
+            var positionKey = (ev.Url, day);
+            var restore = agendaOffsets.GetValueOrDefault(positionKey);
             scroller.Loaded += (_, _) =>
             {
                 scroller.ChangeView(null, restore, null, true);
@@ -344,7 +344,11 @@ public sealed partial class MainWindow
                         revealTalk = null;
                     });
             };
-            scroller.ViewChanged += (_, _) => agendaOffset = scroller.VerticalOffset;
+            scroller.ViewChanged += (_, _) =>
+            {
+                if (scroller.IsLoaded && ReferenceEquals(results.Content, scroller))
+                    agendaOffsets[positionKey] = scroller.VerticalOffset;
+            };
             results.Content = scroller;
         }
         var top = Column();
@@ -384,7 +388,6 @@ public sealed partial class MainWindow
             dates.SelectionChanged += (_, _) =>
             {
                 day = (dates.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
-                agendaOffset = 0;
                 DayButtons();
                 Populate();
             };
