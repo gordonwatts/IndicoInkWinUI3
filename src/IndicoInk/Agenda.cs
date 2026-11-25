@@ -113,9 +113,9 @@ public sealed partial class MainWindow
             {
                 var card = Btn(t.Title, () =>
                 {
-                    if (t.LinkedAgenda.Length > 0)
+                    if (t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/"))
                     {
-                        OpenAddress(t.LinkedAgenda);
+                        OpenLinkedAgenda(t);
                         return;
                     }
                     var material = DefaultDeck(t);
@@ -339,6 +339,33 @@ public sealed partial class MainWindow
         return Sections(top, results);
     }
 
+    private void OpenLinkedAgenda(Talk t)
+    {
+        if (t.LinkedAgenda.Length > 0)
+        {
+            OpenAddress(t.LinkedAgenda);
+            return;
+        }
+        var parent = Links.Event(conference!.Url);
+        if (parent == null)
+        {
+            Details(t);
+            return;
+        }
+        Run(async ct =>
+        {
+            var latest = await WithKey(() => Net.Event(parent, ct));
+            var link = latest.Talks.FirstOrDefault(item => item.Id == t.Id)?.LinkedAgenda;
+            if (string.IsNullOrWhiteSpace(link))
+            {
+                Details(t);
+                Report("The session has no linked agenda URL.");
+                return;
+            }
+            await LoadAddress(link, false, ct);
+        });
+    }
+
     internal Material? DefaultDeck(Talk t)
     {
         var decks = t
@@ -371,8 +398,8 @@ public sealed partial class MainWindow
                     Details(t);
                 }), Btn("Open notebook", () => Run(ct => OpenWorkspace(t, null, ct))), Btn("Export talk", () => Run(ct => Export(t, ct))), Btn("Contribution URL", () => Run(_ => Launch(t.Url))), Btn("Copy URL", () => Copy(t.Url)))
         );
-        if (t.LinkedAgenda.Length > 0)
-            panel.Children.Add(Btn("Open linked agenda", () => OpenAddress(t.LinkedAgenda)));
+        if (t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/"))
+            panel.Children.Add(Btn("Open linked agenda", () => OpenLinkedAgenda(t)));
         if (t.Archived)
             panel.Children.Add(
                 Label(

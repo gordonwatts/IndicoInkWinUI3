@@ -61,6 +61,7 @@ internal sealed partial class Workspace : IDisposable
         disposed,
         restored,
         positionUpdate;
+    private bool saveAfterScroll;
     private int current = 1,
         reference = 1;
     private readonly ViewState saved;
@@ -114,6 +115,10 @@ internal sealed partial class Workspace : IDisposable
             Width = 95,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
         };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(width, "Pen thickness");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(colors, "Pen color");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tool, "Annotation tool");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(jump, "Page number");
         width.ValueChanged += (_, e) =>
         {
             if (double.IsFinite(e.NewValue))
@@ -206,7 +211,7 @@ internal sealed partial class Workspace : IDisposable
         {
             Queue();
             if (!e.IsIntermediate && restored)
-                Save();
+                saveAfterScroll = true;
         };
         update.Tick += (_, _) =>
         {
@@ -304,6 +309,11 @@ internal sealed partial class Workspace : IDisposable
                     y = end + roll.Spacing;
                 }
                 current = nearest;
+                if (saveAfterScroll)
+                {
+                    Save();
+                    saveAfterScroll = false;
+                }
                 positionUpdate = true;
                 jump.Value = current;
                 positionUpdate = false;
@@ -348,6 +358,9 @@ internal sealed partial class Workspace : IDisposable
                 )
             );
     }
+
+    internal void Pan(double dx, double dy) =>
+        scroll.ChangeView(scroll.HorizontalOffset + dx, scroll.VerticalOffset + dy, null, true);
 
     private void Zoom(float z) => scroll.ChangeView(null, null, Math.Clamp(z, 1, 4));
 

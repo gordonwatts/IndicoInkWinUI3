@@ -28,6 +28,7 @@ internal sealed class SlidePage
     private readonly List<Edit> erased = [];
     private Polyline? preview;
     private bool erasing;
+    private Point? panPosition;
     private Mark? moving;
     private bool resizing;
     private Point dragOrigin;
@@ -48,6 +49,7 @@ internal sealed class SlidePage
             return;
         Frame.Width = width;
         Frame.Height = width * ratio;
+        Frame.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, Frame.Height) };
         if (ink != null)
             Draw();
     }
@@ -233,7 +235,13 @@ internal sealed class SlidePage
             || p.Properties.IsInverted
             || p.Properties.IsBarrelButtonPressed;
         if (!erasing && workspace.Tool == "Pan")
+        {
+            panPosition = e.GetCurrentPoint(null).Position;
+            pointer = e.Pointer.PointerId;
+            ink.CapturePointer(e.Pointer);
+            e.Handled = true;
             return;
+        }
         if (!erasing && workspace.Tool == "Text")
         {
             moving = Hit(p.Position);
@@ -285,6 +293,13 @@ internal sealed class SlidePage
             return;
         var p = e.GetCurrentPoint(ink);
         e.Handled = true;
+        if (panPosition is Point last)
+        {
+            var next = e.GetCurrentPoint(null).Position;
+            workspace.Pan(last.X - next.X, last.Y - next.Y);
+            panPosition = next;
+            return;
+        }
         if (moving != null)
         {
             var dx = p.Position.X - dragOrigin.X;
@@ -350,6 +365,11 @@ internal sealed class SlidePage
     private void Finish()
     {
         pointer = null;
+        if (panPosition != null)
+        {
+            panPosition = null;
+            return;
+        }
         List<Edit> edits = [];
         if (erasing)
             edits.AddRange(erased);

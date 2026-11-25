@@ -119,7 +119,16 @@ public static class Indico
             start = First(Stamp(n["startDate"]), start);
             end = First(Stamp(n["endDate"]), end);
             var source = Links.Https(
-                First(n.Str("url"), url + "/contributions/" + Uri.EscapeDataString(id) + "/"),
+                First(
+                    n.Str("url"),
+                    url
+                        + (
+                            block
+                                ? "/sessions/" + Uri.EscapeDataString(id["session/".Length..])
+                                : "/contributions/" + Uri.EscapeDataString(id)
+                        )
+                        + "/"
+                ),
                 url
             ) ?? url;
             var speakers = string.Join(
