@@ -4,6 +4,8 @@ IndicoInk is a native WinUI 3 desktop app for browsing conference agendas, writi
 
 ## Run
 
+To run on another Windows 11 PC or tablet, copy `artifacts/IndicoInk-Windows-x64.zip` to the device. In File Explorer, choose **Extract All**, open the extracted folder and double-click **IndicoInk.exe**. Keep the other files in that folder alongside the executable.
+
 Open `artifacts/IndicoInk-x64/IndicoInk.exe` after publishing, or run from source on x64 Windows with the .NET 10 SDK and Visual Studio Windows application development tools.
 
 ```powershell

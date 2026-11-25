@@ -21,5 +21,14 @@ $tool=Get-ChildItem "$kits/bin/*/x64/makeappx.exe" | Sort-Object { [version]$_.D
 if(!$tool){throw 'Install the Windows SDK packaging tools.'}
 & $tool.FullName pack /o /d $publish /p "$out/IndicoInk-Native-x64.msix" | Select-Object -Last 4
 if($LASTEXITCODE){throw 'MSIX packaging failed.'}
+$zip=Join-Path $out 'IndicoInk-Windows-x64.zip'
+$temporaryZip="$zip.$([guid]::NewGuid()).tmp"
+try {
+    [IO.Compression.ZipFile]::CreateFromDirectory($publish,$temporaryZip)
+    [IO.File]::Move($temporaryZip,$zip,$true)
+} finally {
+    [IO.File]::Delete($temporaryZip)
+}
 Write-Output "Portable application: $publish/IndicoInk.exe"
+Write-Output "Portable ZIP: $zip"
 Write-Output "Unsigned Windows 11 development package: $out/IndicoInk-Native-x64.msix"

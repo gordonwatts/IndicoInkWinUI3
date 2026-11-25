@@ -23,6 +23,8 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 - [x] Verify Windows Credential Manager with a temporary credential and confirm it can be deleted.
 - [x] Build a self-contained portable release and an unsigned MSIX development package. Unpack the package, compare its executable, libraries and WinUI resources with the portable build, and pass the restart and both export checks using the unpacked executable. Benchmark both applications with fresh libraries. See the measurements in README.md.
 
+- [x] Create the portable Windows 11 tablet ZIP. Extract it to a fresh folder, launch the extracted executable and verify PDF annotation and talk and conference exports.
+
 ## Remaining acceptance work
 
 - [ ] On a pen-enabled Windows device, verify physical pressure response, inverted/barrel erasing, drag-to-edit, two-finger zoom and touch momentum. The user confirmed mouse drawing. The optional physical mouse-click check stopped before sending input because another window covered the target. Native ink compositing and keyboard-accessible note editing passed.
