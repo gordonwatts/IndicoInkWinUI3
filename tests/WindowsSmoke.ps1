@@ -1,4 +1,4 @@
-param([string]$Configuration='Debug', [switch]$Pointer, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference)
+param([string]$Configuration='Debug', [switch]$Pointer, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -Path "$PSScriptRoot/SmokePointer.cs"
@@ -8,7 +8,23 @@ $app=(Get-ChildItem "$repo/src/IndicoInk/bin/$Configuration" -Recurse -Filter In
 if($Executable){$app=(Resolve-Path $Executable).Path}
 $checks=(Get-ChildItem "$repo/tests/CoreChecks/bin/$Configuration" -Recurse -Filter CoreChecks.exe | Select-Object -First 1).FullName
 $env:INDICOINK_NATIVE_DATA=Join-Path ([IO.Path]::GetTempPath()) ("IndicoInk-smoke-"+[guid]::NewGuid())
-& $checks --seed $env:INDICOINK_NATIVE_DATA "$PSScriptRoot/Fixtures/multi-page.pdf"
+$seedPdf="$PSScriptRoot/Fixtures/multi-page.pdf"
+$listener=$null
+if($BrowserLink){
+    $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+    $listener.Start()
+    $port=$listener.LocalEndpoint.Port
+    $address='http://127.0.0.1:{0:D5}/' -f $port
+    # Keep the byte length and PDF cross-reference offsets unchanged.
+    $bytes=[IO.File]::ReadAllBytes($seedPdf)
+    $pdf=[Text.Encoding]::Latin1.GetString($bytes)
+    $linked=$pdf.Replace('http://example.org/help',$address)
+    if($linked -eq $pdf -or $linked.Length -ne $pdf.Length){throw 'Expected the fixed-width HTTP test link.'}
+    $null=New-Item -ItemType Directory -Force $env:INDICOINK_NATIVE_DATA
+    $seedPdf=Join-Path $env:INDICOINK_NATIVE_DATA 'browser-link.pdf'
+    [IO.File]::WriteAllBytes($seedPdf,[Text.Encoding]::Latin1.GetBytes($linked))
+}
+& $checks --seed $env:INDICOINK_NATIVE_DATA $seedPdf
 if($LASTEXITCODE){throw "Fixture initialization failed"}
 function Open-TestWindow {
     $script:proc=Start-Process $app -PassThru -WindowStyle Hidden
@@ -110,6 +126,27 @@ try {
     $timer.Stop()
     $proc.Refresh()
     Write-Output ("Library ready {0} ms, working set {1:N1} MiB, private bytes {2:N1} MiB" -f $timer.ElapsedMilliseconds,($proc.WorkingSet64/1MB),($proc.PrivateMemorySize64/1MB))
+    if($BrowserLink){
+        Open-Deck
+        Invoke-Control 'Next page'
+        $target=Find-Control 'Slide2Link1' -ById
+        $accept=$listener.AcceptTcpClientAsync()
+        Invoke-Element $target
+        Invoke-Control 'Open in browser'
+        if(!$accept.Wait(15000)){throw 'The default browser did not reach the local test listener.'}
+        $client=$accept.Result
+        try {
+            $stream=$client.GetStream()
+            $stream.ReadTimeout=5000
+            $reader=[IO.StreamReader]::new($stream)
+            $request=$reader.ReadLine()
+            if($request -notmatch '^GET / HTTP/1\.[01]$'){throw "Unexpected browser request: $request"}
+            $reply=[Text.Encoding]::ASCII.GetBytes("HTTP/1.1 204 No Content`r`nConnection: close`r`n`r`n")
+            $stream.Write($reply,0,$reply.Length)
+            Write-Output 'PASS Open in browser delivered the embedded URL to the loopback listener.'
+        } finally {$client.Dispose()}
+        return
+    }
     Set-TestSize 1440 880
     if($PublicConference){
         (Find-Control 'Conference or agenda URL').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($PublicConference.AbsoluteUri)
@@ -260,4 +297,4 @@ try {
     $null=Find-Control 'Edit color 1, Black'
     Capture-Review 'settings'
     Write-Output 'PASS automatic notebook growth on two pages, restart, reference slide and combined export.'
-} finally {Close-TestWindow;Write-Output "Test data: $env:INDICOINK_NATIVE_DATA"}
+} finally {if($listener){$listener.Stop()};Close-TestWindow;Write-Output "Test data: $env:INDICOINK_NATIVE_DATA"}

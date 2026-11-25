@@ -25,7 +25,7 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 
 ## Remaining acceptance work
 
-- [ ] On a pen-enabled Windows device, verify physical pressure response, inverted/barrel erasing, drag-to-edit, two-finger zoom and touch momentum. The optional mouse test stopped before input because another window covered the target on this desktop. Native ink compositing and keyboard-accessible note editing passed.
+- [ ] On a pen-enabled Windows device, verify physical pressure response, inverted/barrel erasing, drag-to-edit, two-finger zoom and touch momentum. The user confirmed mouse drawing. The optional physical mouse-click check stopped before sending input because another window covered the target. Native ink compositing and keyboard-accessible note editing passed.
 - [ ] Compare long-deck navigation speed, peak memory and pen latency on representative conference hardware. The reproducible measurement so far covers idle library memory.
 - [ ] Exercise a private Indico event, a live Google Slides download and a real configured Responses endpoint. Redirect isolation, native key storage and the webpage extraction contract were tested with temporary or simulated credentials.
 - [ ] Validate migration against a copy of a long-lived production library. The automated migration fixture covered legacy stroke payloads, notebook text, bookmarks, cache and repeat import behavior.
@@ -34,5 +34,9 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 ## Interaction audit
 
 - [x] Compare notebook growth, PDF link targets, pen color selection and command layout with the original viewer.
-- [ ] Verify editor interactions through the running portable build.
+- [x] Verify the final portable executable. Activate a PDF link from Pen, check rotated link bounds, use the page list and palette, annotate a reference slide from the notebook, restart, and export both written note pages and both annotated slides.
 - [x] Check conference cards, day navigation, results, library and settings. Visually inspect the public ACAT timetable at 1440 and 740 pixels.
+
+- [x] From a PDF hotspot on the portable build, open the saved conference in IndicoInk and separately open a link in the default browser. A loopback HTTP listener received the browser request.
+- [ ] Repeat PDF link copying on a regular interactive desktop. The automated desktop refused clipboard access during a repeat test.
+- [x] Record the source comparison and acceptance evidence in [UX-AUDIT.md](UX-AUDIT.md).
