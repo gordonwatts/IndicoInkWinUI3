@@ -50,11 +50,7 @@ internal sealed partial class Workspace
     {
         var menu = new MenuFlyout();
         menu.Items.Add(Command("Open in browser", () => Host.Run(_ => Launch(link.Url))));
-        menu.Items.Add(Command("Copy link", () =>
-        {
-            Copy(link.Url);
-            Host.Report("Link copied.");
-        }));
+        menu.Items.Add(Command("Copy link", () => Host.Copy(link.Url)));
         if (Links.Event(link.Url) != null)
             menu.Items.Add(Command("Open in IndicoInk", () => Host.OpenAddress(link.Url)));
         if (Links.Https(link.Url) is Uri uri && System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,

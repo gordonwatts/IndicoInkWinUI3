@@ -9,6 +9,7 @@ namespace IndicoInk;
 public sealed partial class MainWindow
 {
     private double agendaOffset;
+    private string? revealTalk;
     private bool localTime;
     private string agendaFilter = "All";
 
@@ -53,12 +54,20 @@ public sealed partial class MainWindow
             Text = query,
             MinWidth = 225,
         };
+        Named(search, "Search talks");
         var dates = new ComboBox
         {
-            ItemsSource = days,
-            SelectedItem = day,
+            SelectedIndex = -1,
             MinWidth = 135,
         };
+        foreach (var date in days)
+        {
+            var label = DateOnly.TryParseExact(date, "yyyy-MM-dd", out var parsed)
+                ? parsed.ToString("ddd, MMM d") : date;
+            dates.Items.Add(new ComboBoxItem { Content = label, Tag = date });
+        }
+        dates.SelectedIndex = days.IndexOf(day);
+        var resultCount = Label("", 13);
         var results = new ContentControl
         {
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
@@ -74,7 +83,7 @@ public sealed partial class MainWindow
             if (name == "Search")
                 matches = matches.Where(t =>
                     string.Join(" ", t.Title, t.Speaker, t.Session, t.Id, t.Room, t.Keywords)
-                        .Contains(query, StringComparison.CurrentCultureIgnoreCase)
+                        .Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase)
                 );
             if (name == "Agenda")
             {
@@ -87,82 +96,133 @@ public sealed partial class MainWindow
                     _ => matches,
                 };
             }
-            var entries = matches.ToList();
+            var entries = matches.OrderBy(t => t.Start).ThenBy(t => t.Title).ToList();
+            resultCount.Text = $"{entries.Count} {(entries.Count == 1 ? "talk" : "talks")}";
             if (entries.Count == 0)
             {
-                results.Content = Label("No matching talks.");
+                results.Content = Label(name switch
+                {
+                    "Bookmarks" => "Use the star beside a talk to bookmark it.",
+                    "Annotated" => "Talks appear here when you write on a slide or notebook page.",
+                    "Search" => "No talks match your search.",
+                    _ => "No talks match this day and filter."
+                });
                 return;
             }
-            string Summary(Talk t) =>
-                string.Join(
-                    "  ·  ",
-                    new[]
-                    {
-                        t.Time,
-                        t.Speaker,
-                        t.Room,
-                        t.Materials.Any(m => m.IsSlide)
-                            ? $"{t.Materials.Count(m => m.IsSlide)} slide deck(s)"
-                            : "No slides",
-                        counts.TryGetValue(t.Id, out var n) ? $"{n} annotated page(s)" : "",
-                        bookmarks.Contains(t.Id) ? "★ Bookmarked" : "",
-                        t.Archived ? "Removed upstream" : "",
-                    }.Where(s => s.Length > 0)
-                );
+            Button? reveal = null;
+            void ToggleBookmark(Talk t)
+            {
+                bool add = !bookmarks.Contains(t.Id);
+                Db.Bookmark(ev.Url, t.Id, add);
+                if (add) bookmarks.Add(t.Id); else bookmarks.Remove(t.Id);
+                Populate();
+            }
+            void Reveal(Talk t)
+            {
+                day = t.Day;
+                revealTalk = t.Id;
+                agendaFilter = "All";
+                agendaOffset = 0;
+                Show("Agenda");
+            }
             FrameworkElement Card(Talk t)
             {
+                bool linked = t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/");
+                var slideCount = t.Materials.Count(m => m.IsSlide);
                 var card = Btn(t.Title, () =>
                 {
-                    if (t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/"))
-                    {
-                        OpenLinkedAgenda(t);
-                        return;
-                    }
+                    if (name != "Agenda") { Reveal(t); return; }
+                    if (linked) { OpenLinkedAgenda(t, false); return; }
                     var material = DefaultDeck(t);
-                    if (material == null && t.Materials.Count > 0)
-                    {
-                        Details(t);
-                        return;
-                    }
-                    SwitchWorkspace(t, material);
+                    if (material == null && t.Materials.Count > 0) Details(t);
+                    else SwitchWorkspace(t, material);
                 });
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card, t.Title);
-                var heading = Label(t.Title, 16);
+                var time = t.Time;
+                if (time.Length > 0 && t.End.Length >= 16 && t.End[11..16] != time)
+                    time += "–" + t.End[11..16];
+                var when = name == "Agenda" ? time : t.Day + "  " + time;
+                var lines = Column();
+                lines.Spacing = 2;
+                var meta = string.Join("  ·  ", new[] { when, t.Speaker, name == "Agenda" ? t.Room : "" }.Where(x => x.Length > 0));
+                if (meta.Length > 0) lines.Children.Add(Caption(meta));
+                var heading = Label(t.Title, 15);
                 heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
-                card.Content = Column(heading, Label(Summary(t), 12));
-                card.HorizontalContentAlignment = HorizontalAlignment.Left;
+                lines.Children.Add(heading);
+                var facts = new List<string>();
+                if (name != "Agenda")
+                    facts.AddRange(new[] { t.Session, t.Room }.Where(x => x.Length > 0));
+                if (linked) facts.Add("Linked agenda");
+                else if (slideCount > 0) facts.Add(slideCount == 1 ? "Slides" : $"{slideCount} decks");
+                else if (t.Materials.Count > 0) facts.Add("Materials");
+                if (counts.TryGetValue(t.Id, out var notes))
+                    facts.Add(notes == 1 ? "1 annotated page" : $"{notes} annotated pages");
+                if (t.Archived) facts.Add("Removed upstream");
+                if (facts.Count > 0) lines.Children.Add(Caption(string.Join("  ·  ", facts)));
+                card.Content = lines;
+                card.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
+                card.BorderThickness = new Thickness(0);
+                card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 card.HorizontalAlignment = HorizontalAlignment.Stretch;
-                card.Padding = new Thickness(12, 8, 12, 8);
-                var details = Btn("Details", () => Details(t));
-                Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(
-                    details,
-                    "Details for " + t.Title
-                );
-                var g = new Grid { ColumnSpacing = 4 };
+                card.Padding = new Thickness(8, 4, 4, 4);
+                Named(card, t.Title);
+                var primary = name != "Agenda" ? "Show on agenda" : linked ? "Open linked agenda"
+                    : slideCount > 0 ? "Open slides" : t.Materials.Count > 0 ? "Open materials" : "Open notebook";
+                ToolTipService.SetToolTip(card, primary);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(card, primary);
+                if (name == "Agenda" && t.Id == revealTalk) reveal = card;
+
+                var actions = Row();
+                actions.Spacing = 0;
+                var star = IconButton(bookmarks.Contains(t.Id) ? Symbol.SolidStar : Symbol.OutlineStar,
+                    (bookmarks.Contains(t.Id) ? "Remove bookmark for " : "Bookmark ") + t.Title,
+                    () => ToggleBookmark(t));
+                star.Style = (Style)Application.Current.Resources["SubtleButtonStyle"];
+                actions.Children.Add(star);
+                if (name == "Agenda" && !linked && t.Materials.Count > 0)
+                {
+                    var notebook = IconButton(Symbol.Edit, "Open notebook for " + t.Title, () => SwitchWorkspace(t, null));
+                    notebook.Style = star.Style;
+                    actions.Children.Add(notebook);
+                }
+                var choices = new List<MenuFlyoutItemBase>();
+                if (linked)
+                    choices.Add(Command("Open in IndicoInk", () => OpenLinkedAgenda(t)));
+                else
+                    choices.Add(Command("Open notebook", () => SwitchWorkspace(t, null)));
+                choices.Add(Command("Materials and details", () => Details(t)));
+                if (name != "Agenda")
+                    choices.Add(Command("Show on agenda", () => Reveal(t)));
+                var url = linked && t.LinkedAgenda.Length > 0 ? t.LinkedAgenda : t.Url;
+                choices.Add(Command("Open in browser", () => Run(_ => Launch(url))));
+                choices.Add(Command("Copy URL", () => Copy(url)));
+                var more = More("Actions for " + t.Title, choices.ToArray());
+                more.Style = (Style)Application.Current.Resources["SubtleButtonStyle"];
+                actions.Children.Add(more);
+                var g = new Grid { ColumnSpacing = 2 };
                 g.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
                 g.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
                 g.Children.Add(card);
-                Grid.SetColumn(details, 1);
-                g.Children.Add(details);
-                return g;
+                Grid.SetColumn(actions, 1);
+                g.Children.Add(actions);
+                return new Border
+                {
+                    Child = g, Padding = new Thickness(2), CornerRadius = new CornerRadius(5),
+                    Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
+                    BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
+                    BorderThickness = new Thickness(1),
+                };
             }
             if (name != "Agenda")
             {
-                var list = new ListView
+                var list = new ItemsRepeater
                 {
                     ItemsSource = entries,
-                    IsItemClickEnabled = true,
-                    SelectionMode = ListViewSelectionMode.None,
+                    Layout = new StackLayout { Spacing = 4 },
+                    ItemTemplate = (DataTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
+                        """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"/></DataTemplate>""")
                 };
-                list.ItemTemplate = (DataTemplate)
-                    Microsoft.UI.Xaml.Markup.XamlReader.Load(
-                        """
-                        <DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><StackPanel Padding="6" Spacing="2"><TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextWrapping="Wrap"/><StackPanel Orientation="Horizontal" Spacing="12"><TextBlock Text="{Binding Start}"/><TextBlock Text="{Binding Session}"/><TextBlock Text="{Binding Speaker}"/></StackPanel></StackPanel></DataTemplate>
-                        """
-                    );
-
-                list.ItemClick += (_, e) => Details((Talk)e.ClickedItem);
-                results.Content = list;
+                list.ElementPrepared += (_, e) => ((ContentControl)e.Element).Content = Card(entries[e.Index]);
+                results.Content = Scroll(list);
                 return;
             }
             // Split the day into contiguous session blocks. Parallel blocks have a shared
@@ -217,55 +277,73 @@ public sealed partial class MainWindow
                     i++;
                 }
                 var parallel = sorted.GetRange(first, i - first);
-                var row = new Grid { ColumnSpacing = 10, RowSpacing = 5 };
-                row.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                var times = parallel
-                    .SelectMany(g => g.Talks)
-                    .Select(t => t.Start)
-                    .Distinct()
-                    .Order()
-                    .ToList();
-                foreach (var time in times)
-                    row.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                for (int col = 0; col < parallel.Count; col++)
+                var row = new Grid { ColumnSpacing = 8, RowSpacing = 4 };
+                var times = parallel.SelectMany(g => g.Talks).Select(t => t.Start).Distinct().Order().ToList();
+                var headings = new List<TextBlock>();
+                var cells = new List<(int Track, int Time, StackPanel Panel, TextBlock Context)>();
+                foreach (var (group, track) in parallel.Select((g, n) => (g, n)))
                 {
-                    var g = parallel[col];
-                    row.ColumnDefinitions.Add(
-                        new() { MinWidth = 280, Width = new GridLength(1, GridUnitType.Star) }
-                    );
-                    var heading = Label(g.Session, 19);
-                    Grid.SetColumn(heading, col);
+                    var label = string.Join("  ·  ", new[] { group.Session, group.Room }.Where(v => v.Length > 0));
+                    var heading = Label(label, 16);
+                    heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+                    heading.Foreground = (Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"];
+                    headings.Add(heading);
                     row.Children.Add(heading);
-                    foreach (var slot in g.Talks.GroupBy(t => t.Start))
+                    foreach (var slot in group.Talks.GroupBy(t => t.Start))
                     {
-                        var cell = new StackPanel { Spacing = 4 };
-                        foreach (var t in slot)
-                            cell.Children.Add(Card(t));
-                        Grid.SetColumn(cell, col);
-                        Grid.SetRow(cell, 1 + times.IndexOf(slot.Key));
+                        var context = Label(label, 13);
+                        context.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+                        context.Foreground = heading.Foreground;
+                        var cell = Column(context);
+                        cell.Spacing = 3;
+                        foreach (var t in slot) cell.Children.Add(Card(t));
+                        cells.Add((track, times.IndexOf(slot.Key), cell, context));
                         row.Children.Add(cell);
                     }
                 }
-                void Fit(double available) =>
-                    row.Width = Math.Max(
-                        parallel.Count * 300 + (parallel.Count - 1) * 10,
-                        available - 20
-                    );
-                Fit(Math.Max(320, results.ActualWidth));
-                SizeChangedEventHandler resized = (_, e) => Fit(e.NewSize.Width);
-                row.Loaded += (_, _) =>
+                bool? wasCompact = null;
+                void Fit(double width)
                 {
-                    Fit(results.ActualWidth);
-                    results.SizeChanged += resized;
-                };
-                row.Unloaded += (_, _) => results.SizeChanged -= resized;
+                    bool compact = parallel.Count > 1 && width < parallel.Count * 300;
+                    if (wasCompact == compact) return;
+                    wasCompact = compact;
+                    row.RowDefinitions.Clear();
+                    row.ColumnDefinitions.Clear();
+                    for (int n = 0; n < (compact ? 1 : parallel.Count); n++)
+                        row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+                    for (int n = 0; n < (compact ? cells.Count : times.Count + 1); n++)
+                        row.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                    for (int n = 0; n < headings.Count; n++)
+                    {
+                        headings[n].Visibility = compact || headings[n].Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+                        Grid.SetColumn(headings[n], compact ? 0 : n);
+                    }
+                    int nextRow = 0;
+                    foreach (var cell in cells.OrderBy(c => c.Time).ThenBy(c => c.Track))
+                    {
+                        Grid.SetColumn(cell.Panel, compact ? 0 : cell.Track);
+                        Grid.SetRow(cell.Panel, compact ? nextRow++ : cell.Time + 1);
+                        cell.Context.Visibility = compact && cell.Context.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
+                    }
+                }
+                Fit(results.ActualWidth);
+                row.SizeChanged += (_, e) => Fit(e.NewSize.Width);
                 dayPanel.Children.Add(row);
             }
             var scroller = Scroll(dayPanel);
-            scroller.HorizontalScrollMode = ScrollMode.Enabled;
-            scroller.HorizontalScrollBarVisibility = ScrollBarVisibility.Auto;
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroller, "DaySchedule");
             var restore = agendaOffset;
-            scroller.Loaded += (_, _) => scroller.ChangeView(null, restore, null, true);
+            scroller.Loaded += (_, _) =>
+            {
+                scroller.ChangeView(null, restore, null, true);
+                if (reveal != null)
+                    reveal.DispatcherQueue.TryEnqueue(() =>
+                    {
+                        reveal.Focus(FocusState.Programmatic);
+                        reveal.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                        revealTalk = null;
+                    });
+            };
             scroller.ViewChanged += (_, _) => agendaOffset = scroller.VerticalOffset;
             results.Content = scroller;
         }
@@ -292,37 +370,36 @@ public sealed partial class MainWindow
                 agendaFilter = filter.SelectedItem as string ?? "All";
                 Populate();
             };
-            top.Children.Add(
-                Tools(
-                    Label(
-                        ev.Dates
-                            + "   ·   "
-                            + (localTime ? TimeZoneInfo.Local.DisplayName : ev.Zone)
-                    ),
-                    zone,
-                    filter
-                )
-            );
+            Named(zone, "Time zone");
+            zone.IsEnabled = TimeZoneInfo.TryFindSystemTimeZoneById(ev.Zone, out _);
+            Named(filter, "Agenda filter");
+            Named(dates, "Conference day");
+            var previous = IconButton(Symbol.Back, "Previous day", () => dates.SelectedIndex--);
+            var next = IconButton(Symbol.Forward, "Next day", () => dates.SelectedIndex++);
+            void DayButtons()
+            {
+                previous.IsEnabled = dates.SelectedIndex > 0;
+                next.IsEnabled = dates.SelectedIndex >= 0 && dates.SelectedIndex < days.Count - 1;
+            }
             dates.SelectionChanged += (_, _) =>
             {
-                day = dates.SelectedItem as string ?? "";
+                day = (dates.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
                 agendaOffset = 0;
+                DayButtons();
                 Populate();
             };
-            top.Children.Add(
-                Tools(
-                    Btn("‹", () => dates.SelectedIndex = Math.Max(0, dates.SelectedIndex - 1)),
-                    dates,
-                    Btn("›", () =>
-                        dates.SelectedIndex = Math.Min(days.Count - 1, dates.SelectedIndex + 1)
-                    ),
-                    Btn("Refresh", () => RefreshAgenda(ev.Url)),
-                    Btn("Download talks", () => Run(Bulk)),
-                    Btn("Export notes", () => Run(ct => Export(null, ct))),
-                    Btn("Event URL", () => Run(_ => Launch(ev.Url))),
-                    Btn("Copy URL", () => Copy(ev.Url))
-                )
-            );
+            DayButtons();
+            var source = More("Conference actions",
+                Command("Refresh agenda", () => RefreshAgenda(ev.Url)),
+                Command("Download talks", () => Run(Bulk)),
+                Command("Export event notes", () => Run(ct => Export(null, ct))),
+                Command("Open event in browser", () => Run(_ => Launch(ev.Url))),
+                Command("Copy event URL", () => Copy(ev.Url)));
+            source.Content = "Event actions  ▾";
+            top.Spacing = 5;
+            top.Children.Add(Caption(string.Join("  ·  ", new[] { ev.Dates,
+                localTime ? TimeZoneInfo.Local.StandardName : ev.Zone }.Where(v => v.Length > 0))));
+            top.Children.Add(Tools(Row(previous, dates, next), zone, filter, source, resultCount));
         }
         else if (name == "Search")
         {
@@ -332,6 +409,8 @@ public sealed partial class MainWindow
                 Populate();
             };
             top.Children.Add(search);
+            top.Children.Add(resultCount);
+            search.Loaded += (_, _) => search.Focus(FocusState.Programmatic);
         }
         else
             top.Children.Add(Btn("Export event notes", () => Run(ct => Export(null, ct))));
@@ -339,11 +418,11 @@ public sealed partial class MainWindow
         return Sections(top, results);
     }
 
-    private void OpenLinkedAgenda(Talk t)
+    private void OpenLinkedAgenda(Talk t, bool inApp = true)
     {
         if (t.LinkedAgenda.Length > 0)
         {
-            OpenAddress(t.LinkedAgenda);
+            if (inApp) OpenAddress(t.LinkedAgenda); else Run(_ => Launch(t.LinkedAgenda));
             return;
         }
         var parent = Links.Event(conference!.Url);
@@ -362,7 +441,7 @@ public sealed partial class MainWindow
                 Report("The session has no linked agenda URL.");
                 return;
             }
-            await LoadAddress(link, false, ct);
+            if (inApp) await LoadAddress(link, false, ct); else await Launch(link);
         });
     }
 
@@ -416,9 +495,11 @@ public sealed partial class MainWindow
                 + (m.Url == selected ? "   ·   Selected" : "")
                 + (File.Exists(Db.CachePath(b)) ? "   ·   Available offline" : "");
             panel.Children.Add(Label(description, 16));
-            var actions = Row();
+            var actions = Tools();
             if (m.IsSlide)
                 actions.Children.Add(Btn("Open slides", () => Run(ct => OpenWorkspace(t, m, ct))));
+            if (m.IsSlide && m.Url != selected)
+                actions.Children.Add(Btn("Set as default", () => { Db.Select(b); Details(t); }));
             if (m.IsSlide && File.Exists(Db.CachePath(b)))
                 actions.Children.Add(
                     Btn("Check for updated slides", () => Run(ct => CheckVersion(b, m, ct)))
@@ -517,6 +598,7 @@ public sealed partial class MainWindow
     private async Task OpenWorkspace(Talk t, Material? material, CancellationToken ct)
     {
         var ev = conference!;
+        var version = navigationVersion;
         var b = new Book(ev.Url, t.Id, material?.Url ?? Book.Notebook);
         string? path = null;
         if (material != null)
@@ -537,6 +619,7 @@ public sealed partial class MainWindow
             Db.Select(b);
         }
         ct.ThrowIfCancellationRequested();
+        if (navigationVersion != version) return;
         viewer?.Dispose();
         var next = new Workspace(this, b, t, material, path);
         viewer = next;
@@ -550,11 +633,25 @@ public sealed partial class MainWindow
             viewer = null;
             throw;
         }
+        if (navigationVersion != version || viewer != next)
+        {
+            next.Dispose();
+            return;
+        }
         talk = t;
+        nav.IsPaneVisible = false;
         title.Visibility = Visibility.Collapsed;
         body.Content = next.Root;
         Report("");
     }
+
+    internal void LoadReference(Workspace source, Material material) => Run(async ct =>
+    {
+        var book = source.Book with { Deck = material.Url };
+        await WithKey(() => Decks.Fetch(book, material, ct));
+        if (viewer == source)
+            await OpenWorkspace(source.Talk, null, ct);
+    });
 
     internal void BackToAgenda()
     {
@@ -617,43 +714,42 @@ public sealed partial class MainWindow
         };
         p.Children.Add(logging);
         p.Children.Add(Label("Pen palette", 20));
-        var colors = new TextBox
+        var palette = Tools();
+        for (var i = 0; i < Prefs.Colors.Length; i++)
         {
-            Header = "Six hexadecimal colors, comma-separated",
-            Text = string.Join(", ", Prefs.Colors),
-            MaxWidth = 530,
-            HorizontalAlignment = HorizontalAlignment.Left,
-        };
-        p.Children.Add(colors);
-        p.Children.Add(
-            Btn("Save palette", () =>
-                Run(_ =>
-                {
-                    var v = colors.Text.Split(',', StringSplitOptions.TrimEntries);
-                    if (
-                        v.Length != 6
-                        || v.Any(c =>
-                            !System.Text.RegularExpressions.Regex.IsMatch(c, "^#[0-9a-fA-F]{6}$")
-                        )
-                    )
-                        throw new ArgumentException("Enter six colors in #RRGGBB format.");
-                    Prefs = Prefs with { Colors = v };
-                    SavePrefs();
-                    Report("Palette saved.");
-                    return Task.CompletedTask;
-                })
-            )
-        );
-        p.Children.Add(Label("Indico API keys", 20));
+            int slot = i;
+            var button = new Button { Content = Swatch(Prefs.Colors[slot]) };
+            void Describe() => Named(button, $"Edit color {slot + 1}, {ColorName(Prefs.Colors[slot])}");
+            Describe();
+            button.Click += async (_, _) =>
+            {
+                var picker = new ColorPicker { Color = InkColor(Prefs.Colors[slot]), IsAlphaEnabled = false };
+                if (!await Dialog($"Pen color {slot + 1}", picker, "Save"))
+                    return;
+                var color = picker.Color;
+                var hex = $"#{color.R:X2}{color.G:X2}{color.B:X2}";
+                var updated = (string[])Prefs.Colors.Clone();
+                updated[slot] = hex;
+                Prefs = Prefs with { Colors = updated };
+                SavePrefs();
+                button.Content = Swatch(hex);
+                Describe();
+            };
+            palette.Children.Add(button);
+        }
+        p.Children.Add(palette);
+        var keys = Column();
+        p.Children.Add(new Expander { Header = "Indico API keys", Content = keys,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
         var origin = new TextBox
         {
             Header = "Indico site",
             PlaceholderText = "https://indico.cern.ch",
         };
         var secret = new PasswordBox { Header = "API key" };
-        p.Children.Add(origin);
-        p.Children.Add(secret);
-        p.Children.Add(
+        keys.Children.Add(origin);
+        keys.Children.Add(secret);
+        keys.Children.Add(
             Btn("Save Indico key", () =>
                 Run(_ =>
                 {
@@ -670,8 +766,8 @@ public sealed partial class MainWindow
             )
         );
         foreach (var key in Credentials.Targets())
-            p.Children.Add(
-                Row(
+            keys.Children.Add(
+                Tools(
                     Label(key),
                     Btn("Delete key", () =>
                         Run(async _ =>
@@ -685,7 +781,9 @@ public sealed partial class MainWindow
                     )
                 )
             );
-        p.Children.Add(Label("Webpage agenda extraction", 20));
+        var extraction = Column();
+        p.Children.Add(new Expander { Header = "Webpage agenda extraction", Content = extraction,
+            HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
         var endpoint = new TextBox { Header = "Responses API base URL", Text = Prefs.Endpoint };
         var model = new TextBox { Header = "Model", Text = Prefs.Model };
         var effort = new ComboBox
@@ -696,8 +794,8 @@ public sealed partial class MainWindow
         };
         var token = new PasswordBox { Header = "API key (leave blank to keep the saved key)" };
         foreach (var c in new Control[] { endpoint, model, effort, token })
-            p.Children.Add(c);
-        p.Children.Add(
+            extraction.Children.Add(c);
+        extraction.Children.Add(
             Btn("Save extraction settings", () =>
                 Run(_ =>
                 {

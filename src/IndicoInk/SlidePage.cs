@@ -87,8 +87,12 @@ internal sealed class SlidePage
                 {
                     Tag = link.Area, Padding = new Thickness(0), MinHeight = 0, MinWidth = 0,
                     Background = new SolidColorBrush(Colors.Transparent),
-                    BorderThickness = new Thickness(0), Flyout = workspace.LinkActions(link),
+                    BorderThickness = new Thickness(0, 0, 0, 1),
+                    BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["AccentTextFillColorPrimaryBrush"],
+                    Flyout = workspace.LinkActions(link),
                 }, "Link on slide " + Number + ": " + link.Label);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button,
+                    $"Slide{Number}Link{hotspots.Children.Count + 1}");
                 ToolTipService.SetToolTip(button, link.Url);
                 button.RightTapped += (_, e) => { button.Flyout.ShowAt(button); e.Handled = true; };
                 hotspots.Children.Add(button);

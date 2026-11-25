@@ -17,9 +17,13 @@ Paste a conference URL in **Library**. You can also pass the URL on the command 
 .\artifacts\IndicoInk-x64\IndicoInk.exe --indico-url=https://indico.cern.ch/event/1488410/
 ```
 
-The agenda opens the preferred deck when you select a talk. **Details** exposes the other materials, notebook, bookmark and contribution link. **Download talks** prepares the conference for offline use. PowerPoint attachments require an installed desktop copy of Microsoft PowerPoint for the initial conversion. Already cached slides work offline.
+Select a talk title to open its preferred slide deck, its other materials, or its notebook. The star bookmarks the talk. The pen beside a talk opens its notebook directly. The talk’s **… → Materials and details** menu lets you choose a default deck. **Event actions** includes refresh, offline downloads and event export. Bookmarks, Annotated and Search each take you to the matching day and talk. Press **Ctrl+F** to search the conference.
 
-Use the pen or mouse to write and touch to scroll or pinch. The **Text** tool places a note at the tapped location. **Add text** also works from the keyboard. Drag existing text to move it or drag its right edge to resize. Right-click a PDF link for its actions. **Page links** lists the links on the current page. **Notebook** opens a separate writing surface beside a cached reference deck. **Export talk** and **Export notes** create a single Markdown file with inline PNGs of only the annotated pages.
+Click the color swatch to choose a pen color. Use **Text** to place a note, then drag the note to move it or its right edge to resize. Click a PDF link for browser, copy and other available actions. The chain icon lists the links on the current slide. Click the slide number to jump to a page or filter to annotated slides. **F11** toggles full screen.
+
+**Notebook** keeps a fresh page after the last page you write on. Scroll down or use the next-page arrow to continue. When a reference deck is available, the notebook and reference slide can both be annotated. The panes stack in portrait and sit side by side in landscape. Drag the divider or focus it and use the arrow keys to resize. **Export talk** and **Export event notes** write Markdown with embedded images of the annotated pages.
+
+PowerPoint attachments require desktop PowerPoint for the initial conversion. Cached PDFs work offline.
 
 ## Local data and migration
 
@@ -27,7 +31,7 @@ The portable app stores its library in `%LOCALAPPDATA%\IndicoInk.Native`. **Sett
 
 **Settings → Import from Electron** opens an existing `indicoink-persistence.sqlite3` database read-only. The import copies conference metadata, bookmarks, selected decks, cached PDFs, current page, pen strokes, typed notes and notebooks. Keep the adjacent `deck-cache` folder with the database when importing a backup. Repeating an import preserves native edits and deletions. Imported work starts with a fresh undo history and fit-width zoom. Enter credentials in the native app. It keeps keys in the Windows user's credential store, separate from the database and backups.
 
-A refresh preserves annotated material that disappeared upstream. **Details → Check for updated slides** compares the downloaded content with the cached PDF and asks before replacing an annotated version. Ordinary webpage agendas use a configurable Responses endpoint. The app asks before sending the agenda page and previous talk identifiers, titles and times for extraction.
+A refresh preserves annotated material that disappeared upstream. **Materials and details → Check for updated slides** compares the downloaded content with the cached PDF and asks before replacing an annotated version. Ordinary webpage agendas use a configurable Responses endpoint. The app asks before sending the agenda page and previous talk identifiers, titles and times for extraction.
 
 ## Build a portable app and MSIX
 

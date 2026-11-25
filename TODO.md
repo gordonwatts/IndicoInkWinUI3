@@ -35,4 +35,4 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 
 - [x] Compare notebook growth, PDF link targets, pen color selection and command layout with the original viewer.
 - [ ] Verify editor interactions through the running portable build.
-- [ ] Check conference cards, day navigation, results, library and settings at compact and desktop sizes.
+- [x] Check conference cards, day navigation, results, library and settings. Visually inspect the public ACAT timetable at 1440 and 740 pixels.

@@ -141,6 +141,7 @@ public static class Indico
                         )
                     )
                     .Where(s => s.Length > 0)
+                    .Distinct(StringComparer.OrdinalIgnoreCase)
             );
             var material = Materials(n).Concat(inherited).DistinctBy(m => m.Url).ToList();
             var linked = block

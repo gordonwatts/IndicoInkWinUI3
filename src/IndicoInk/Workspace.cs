@@ -19,6 +19,10 @@ internal sealed partial class Workspace : IDisposable
     internal readonly long Id;
     private readonly Material? material;
     private readonly string? path;
+    private readonly int? referenceStart;
+    private Workspace? referenceEditor;
+    private Action<int>? pageChanged;
+    private Action? syncPen;
     private PdfDocument? pdf;
     private UglyToad.PdfPig.PdfDocument? links;
     private readonly List<SlidePage> pages = [];
@@ -74,13 +78,14 @@ internal sealed partial class Workspace : IDisposable
     internal string Color => Host.Prefs.Colors[Host.Prefs.ColorIndex];
     internal float Thickness => Host.Prefs.Thickness;
 
-    internal Workspace(MainWindow host, Book b, Talk talk, Material? m, string? path)
+    internal Workspace(MainWindow host, Book b, Talk talk, Material? m, string? path, int? referenceStart = null)
     {
         Host = host;
         Book = b;
         Talk = talk;
         material = m;
         this.path = path;
+        this.referenceStart = referenceStart;
         Id = host.Db.Open(b);
         saved = host.Db.View(Id);
         annotated = host.Db.Pages(Id).ToHashSet();
@@ -95,6 +100,7 @@ internal sealed partial class Workspace : IDisposable
             Append(i);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroll, "SlideRoll");
         scroll.Content = roll;
+        scroll.Background = (Brush)Application.Current.Resources["SystemControlBackgroundChromeMediumLowBrush"];
         count.Text = "/ " + n;
         jump.Maximum = n;
         var colors = new DropDownButton { Content = Swatch(Color) };
@@ -114,10 +120,6 @@ internal sealed partial class Workspace : IDisposable
             {
                 Host.Prefs = Host.Prefs with { ColorIndex = slot };
                 Host.SavePrefs();
-                colors.Content = Swatch(Color);
-                ToolTipService.SetToolTip(colors, "Pen color · " + ColorName(Color));
-                foreach (ToggleMenuFlyoutItem option in palette.Items)
-                    option.IsChecked = option == choice;
             };
             palette.Items.Add(choice);
         }
@@ -137,12 +139,21 @@ internal sealed partial class Workspace : IDisposable
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(jump, "Page number");
         width.ValueChanged += (_, e) =>
         {
-            if (double.IsFinite(e.NewValue))
+            if (double.IsFinite(e.NewValue) && (float)e.NewValue != Thickness)
             {
                 Host.Prefs = Host.Prefs with { Thickness = (float)e.NewValue };
                 Host.SavePrefs();
             }
         };
+        syncPen = () =>
+        {
+            colors.Content = Swatch(Color);
+            ToolTipService.SetToolTip(colors, "Pen color · " + ColorName(Color));
+            width.Value = Thickness;
+            for (int i = 0; i < palette.Items.Count; i++)
+                ((ToggleMenuFlyoutItem)palette.Items[i]).IsChecked = i == Host.Prefs.ColorIndex;
+        };
+        Host.PreferencesChanged += syncPen;
         Marked();
         marked.SelectionChanged += (_, _) =>
         {
@@ -167,9 +178,9 @@ internal sealed partial class Workspace : IDisposable
             actions.Children.Add(Btn(Book.IsNotebook ? "Open slides" : "Notebook",
                 () => Host.SwitchWorkspace(Talk, Book.IsNotebook ? Preferred() : null)));
         actions.Children.Add(IconButton(Symbol.Save, "Export talk", () => Host.ExportTalk(Talk)));
-        var extra = new List<MenuFlyoutItemBase> { Command("Copy talk URL", () => Copy(Talk.Url)) };
+        var extra = new List<MenuFlyoutItemBase> { Command("Copy talk URL", () => Host.Copy(Talk.Url)) };
         if (material != null)
-            extra.Add(Command("Copy slide URL", () => Copy(material.Url)));
+            extra.Add(Command("Copy slide URL", () => Host.Copy(material.Url)));
         extra.Add(Command("Full screen (F11)", Host.ToggleFullscreen));
         actions.Children.Add(More("Talk actions", extra.ToArray()));
         var header = new Grid { ColumnSpacing = 8 };
@@ -178,7 +189,15 @@ internal sealed partial class Workspace : IDisposable
         header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         header.Children.Add(IconButton(Symbol.Back, "Back to agenda", Host.BackToAgenda));
         Grid.SetColumn(heading, 1);
-        header.Children.Add(heading);
+        if (material != null && Talk.Materials.Count(m => m.IsSlide) > 1)
+        {
+            var identity = Column(heading, Caption(material.Title));
+            identity.Spacing = 0;
+            Grid.SetColumn(identity, 1);
+            header.Children.Add(identity);
+        }
+        else
+            header.Children.Add(heading);
         Grid.SetColumn(actions, 2);
         header.Children.Add(actions);
 
@@ -197,14 +216,28 @@ internal sealed partial class Workspace : IDisposable
         undo = IconButton(Symbol.Undo, "Undo", () => History(false));
         redo = IconButton(Symbol.Redo, "Redo", () => History(true));
         UpdateHistory();
-        var bar = Tools(Named(tool, "Annotation tool"), Named(colors, "Pen color"),
-            Named(width, "Pen thickness"), IconButton(Symbol.Font, "Add text", () => Host.Run(_ => pages[current - 1].AddText())),
-            undo, redo, IconButton(Symbol.Back, "Previous page", () => Go(current - 1)),
-            navigate, IconButton(Symbol.Forward, "Next page", () => Go(current + 1)),
-            IconButton(Symbol.ZoomOut, "Zoom out", () => Zoom(scroll.ZoomFactor / 1.25f)),
+        var pens = Row(Named(tool, "Annotation tool"), Named(colors, "Pen color"), Named(width, "Pen thickness"));
+        var edits = Row(IconButton(Symbol.Font, referenceStart.HasValue ? "Add reference text" : "Add text", () => Host.Run(_ => pages[current - 1].AddText())), undo, redo);
+        var paging = Row(IconButton(Symbol.Back, referenceStart == null ? "Previous page" : "Previous reference slide", () => Go(current - 1)), navigate,
+            IconButton(Symbol.Forward, referenceStart == null ? "Next page" : "Next reference slide", () => Go(current + 1)));
+        var zoom = Row(IconButton(Symbol.ZoomOut, "Zoom out", () => Zoom(scroll.ZoomFactor / 1.25f)),
             Named(zoomLabel, "Zoom level"), IconButton(Symbol.ZoomIn, "Zoom in", () => Zoom(scroll.ZoomFactor * 1.25f)),
             Btn("Fit", () => Zoom(1)));
-        void PageLabel() => navigate.Content = $"{(Book.IsNotebook ? "Page" : "Slide")} {current} / {pages.Count}";
+        foreach (var group in new[] { pens, edits, paging, zoom }) group.Spacing = 2;
+        var bar = Tools();
+        if (referenceStart != null)
+        {
+            var referenceTools = new DropDownButton
+            {
+                Content = new SymbolIcon(Symbol.Edit),
+                Flyout = new Flyout { Content = Column(pens, edits, zoom) }
+            };
+            bar.Children.Add(Named(referenceTools, "Reference slide tools"));
+            bar.Children.Add(paging);
+        }
+        else
+            foreach (var group in new[] { pens, edits, paging, zoom }) bar.Children.Add(group);
+        void PageLabel() => navigate.Content = $"{(Book.IsNotebook ? "Page" : referenceStart == null ? "Slide" : "Reference")} {current} / {pages.Count}";
         updatePageLabel = PageLabel;
         PageLabel();
         FrameworkElement content = scroll;
@@ -216,7 +249,7 @@ internal sealed partial class Workspace : IDisposable
                 Go(pages.Count);
                 Save();
             }));
-            content = await ReferencePane();
+            content = await ReferencePane(bar);
         }
         else
         {
@@ -224,7 +257,7 @@ internal sealed partial class Workspace : IDisposable
             linkButton.Click += (_, _) => PageLinks(linkButton, current);
             bar.Children.Add(Named(linkButton, "Page links"));
         }
-        var head = Column(header, bar);
+        var head = referenceStart != null ? Column(bar) : Book.IsNotebook ? Column(header) : Column(header, bar);
         head.Spacing = 5;
         Root = Sections(head, content);
         scroll.SizeChanged += (_, _) =>
@@ -247,9 +280,14 @@ internal sealed partial class Workspace : IDisposable
         {
             SizePages();
             Root.UpdateLayout();
-            scroll.ChangeView(saved.Left, saved.Offset, saved.Zoom, true);
-            if (saved.Offset == 0 && saved.Page > 1)
-                Go(saved.Page);
+            if (referenceStart is int target)
+                Go(target);
+            else
+            {
+                scroll.ChangeView(saved.Left, saved.Offset, saved.Zoom, true);
+                if (saved.Offset == 0 && saved.Page > 1)
+                    Go(saved.Page);
+            }
             restored = true;
             Queue();
             _ = DetectBuilds();
@@ -259,6 +297,17 @@ internal sealed partial class Workspace : IDisposable
             var a = new KeyboardAccelerator { Key = k, Modifiers = mods };
             a.Invoked += (_, e) =>
             {
+                // The reference viewer and the notebook share one window. Route the
+                // shortcut only to the pane containing keyboard focus.
+                if (referenceEditor?.Root.XamlRoot != null)
+                {
+                    var focused = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
+                    while (focused != null)
+                    {
+                        if (focused == referenceEditor.Root) return;
+                        focused = VisualTreeHelper.GetParent(focused);
+                    }
+                }
                 action();
                 e.Handled = true;
             };
@@ -349,9 +398,7 @@ internal sealed partial class Workspace : IDisposable
                     return;
                 if (scroll.ScrollableHeight > 0 && Math.Abs(scroll.ScrollableHeight - scroll.VerticalOffset) < 1)
                     nearest = pages.Last(p => p.Frame.Visibility == Visibility.Visible).Number;
-                if (current != nearest)
-                    followReference?.Invoke(nearest);
-                current = nearest;
+                SetCurrent(nearest);
                 updatePageLabel?.Invoke();
                 zoomLabel.Text = $"{Math.Round(z * 100)}%";
                 if (saveAfterScroll)
@@ -430,11 +477,17 @@ internal sealed partial class Workspace : IDisposable
             .Sum(p => p.Frame.Height + roll.Spacing);
         Root.UpdateLayout();
         scroll.ChangeView(null, y * scroll.ZoomFactor, null, true);
-        if (current != page)
-            followReference?.Invoke(page);
-        current = page;
+        SetCurrent(page);
         updatePageLabel?.Invoke();
         Queue();
+    }
+
+    private void SetCurrent(int page)
+    {
+        if (current == page) return;
+        current = page;
+        followReference?.Invoke(page);
+        pageChanged?.Invoke(page);
     }
 
     private void History(bool redo)
@@ -486,71 +539,44 @@ internal sealed partial class Workspace : IDisposable
 
     private Material? Preferred() => Host.DefaultDeck(Talk);
 
-    private async Task<FrameworkElement> ReferencePane()
+    private async Task<FrameworkElement> ReferencePane(ActionPanel notebookTools)
     {
+        var notes = Sections(notebookTools, scroll);
+        Named(notes, "Talk notebook");
         var m = Preferred();
         if (m == null)
         {
             reference = 0;
-            return scroll;
+            return notes;
         }
+        notebookTools.Children.Insert(0, Caption("Notebook"));
         var b = Book with { Deck = m.Url };
         var cached = Host.Db.CachePath(b);
         if (!File.Exists(cached))
         {
             reference = 0;
             return Sections(
-                Btn("Open reference slides", () => Host.SwitchWorkspace(Talk, m)),
-                scroll
+                Btn("Load reference slides", () => Host.LoadReference(this, m)),
+                notes
             );
         }
-        var doc = await Slides.Open(cached);
-        reference = Math.Clamp(
-            Host.Db.Reference(Id, saved.Page) ?? Host.Db.View(Host.Db.Open(b)).Page,
-            1,
-            (int)doc.PageCount
-        );
-        var image = new Image { Stretch = Stretch.Uniform };
-        var button = new NumberBox
+        reference = Host.Db.Reference(Id, saved.Page) ?? Host.Db.View(Host.Db.Open(b)).Page;
+        referenceEditor = new Workspace(Host, b, Talk, m, cached, reference);
+        await referenceEditor.Initialize();
+        reference = Math.Clamp(reference, 1, referenceEditor.pages.Count);
+        referenceEditor.pageChanged = slide =>
         {
-            Minimum = 1,
-            Maximum = doc.PageCount,
-            Value = reference,
-            Width = 105,
-            SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Inline,
-        };
-        async Task Display()
-        {
-            int page = reference;
-            using var s = await Slides.Render(doc, page, 900);
-            var img = new BitmapImage();
-            await img.SetSourceAsync(s);
-            if (page == reference && !disposed)
-                image.Source = img;
-        }
-        await Display();
-        Named(button, "Reference slide number");
-        bool following = false;
-        button.ValueChanged += async (_, e) =>
-        {
-            if (!double.IsFinite(e.NewValue))
-                return;
-            reference = (int)e.NewValue;
-            if (!following)
-                Host.Db.Reference(Id, current, reference);
-            try { await Display(); }
-            catch (Exception ex) { if (!disposed) Host.Report("Could not display slide. " + ex.Message); }
+            reference = slide;
+            if (restored && !disposed)
+                Host.Db.Reference(Id, current, slide);
         };
         followReference = page =>
         {
-            if (Host.Db.Reference(Id, page) is not int stored)
-                return;
-            following = true;
-            try { button.Value = Math.Clamp(stored, 1, (int)doc.PageCount); }
-            finally { following = false; }
+            if (Host.Db.Reference(Id, page) is int stored)
+                referenceEditor.Go(stored);
         };
         var grid = new Grid();
-        var left = Sections(Tools(Label("Reference slide"), button), image);
+        var left = Named(referenceEditor.Root, "Reference slides");
         var drag = Named(new Thumb
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
@@ -566,9 +592,9 @@ internal sealed partial class Workspace : IDisposable
             grid.RowDefinitions.Clear();
             grid.ColumnDefinitions.Clear();
             Grid.SetRow(drag, stacked ? 1 : 0);
-            Grid.SetRow(scroll, stacked ? 2 : 0);
+            Grid.SetRow(notes, stacked ? 2 : 0);
             Grid.SetColumn(drag, stacked ? 0 : 1);
-            Grid.SetColumn(scroll, stacked ? 0 : 2);
+            Grid.SetColumn(notes, stacked ? 0 : 2);
             foreach (var length in new[] { first, new GridLength(8), second })
             {
                 if (stacked)
@@ -604,7 +630,7 @@ internal sealed partial class Workspace : IDisposable
         };
         grid.Children.Add(left);
         grid.Children.Add(drag);
-        grid.Children.Add(scroll);
+        grid.Children.Add(notes);
         return grid;
     }
 
@@ -615,8 +641,10 @@ internal sealed partial class Workspace : IDisposable
         Save();
         disposed = true;
         update.Stop();
+        Host.PreferencesChanged -= syncPen;
         foreach (var p in pages)
             p.Release();
+        referenceEditor?.Dispose();
         links?.Dispose();
         pdf = null;
     }

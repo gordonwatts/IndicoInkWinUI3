@@ -14,6 +14,13 @@ public sealed partial class MainWindow
         return element;
     }
 
+    internal static TextBlock Caption(string text)
+    {
+        var label = Label(text, 13);
+        label.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
+        return label;
+    }
+
     internal static Button IconButton(Symbol symbol, string name, Action action)
     {
         var button = Named(Btn(name, action), name);

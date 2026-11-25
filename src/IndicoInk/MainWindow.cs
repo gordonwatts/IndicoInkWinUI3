@@ -5,7 +5,6 @@ using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
-using Windows.ApplicationModel.DataTransfer;
 using Windows.Graphics;
 using Windows.Storage.Pickers;
 using Windows.System;
@@ -63,6 +62,7 @@ public sealed partial class MainWindow : Window
     private Talk? talk;
     private Workspace? viewer;
     private bool changing;
+    private int navigationVersion;
     internal long Hwnd => WindowNative.GetWindowHandle(this);
 
     private sealed record Placement(int X, int Y, int Width, int Height, bool Maximized);
@@ -131,6 +131,10 @@ public sealed partial class MainWindow : Window
         };
         AddKey(VirtualKey.L, VirtualKeyModifiers.Menu, () => Show("Library"));
         AddKey(VirtualKey.A, VirtualKeyModifiers.Menu, () => Show("Agenda"));
+        AddKey(VirtualKey.F, VirtualKeyModifiers.Control, () =>
+        {
+            if (conference != null) Show("Search");
+        });
         AddKey(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullscreen);
         var pos = Db.Setting<Placement>("window");
         if (
@@ -188,9 +192,12 @@ public sealed partial class MainWindow : Window
 
     internal void Report(string message) => status.Text = message;
 
+    internal event Action? PreferencesChanged;
+
     internal void SavePrefs()
     {
         Db.Setting("preferences", Prefs);
+        PreferencesChanged?.Invoke();
     }
 
     internal static TextBlock Label(string s, double size = 14) =>
@@ -312,12 +319,14 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    internal static void Copy(string value)
+    internal void Copy(string value) => Run(_ =>
     {
-        var d = new DataPackage();
-        d.SetText(value);
-        Clipboard.SetContent(d);
-    }
+        // Use the desktop clipboard on the window's STA thread. The OLE copy
+        // survives app exit and retries briefly if another application is reading.
+        System.Windows.Forms.Clipboard.SetDataObject(value, true, 6, 60);
+        Report("Link copied.");
+        return Task.CompletedTask;
+    });
 
     internal static async Task Launch(string value)
     {
@@ -362,6 +371,9 @@ public sealed partial class MainWindow : Window
             name = "Library";
         viewer?.Dispose();
         viewer = null;
+        navigationVersion++;
+        nav.IsPaneVisible = true;
+        nav.PaneDisplayMode = name == "Agenda" ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Auto;
         section = name;
         title.Visibility = Visibility.Visible;
         title.Text = name;
@@ -387,7 +399,6 @@ public sealed partial class MainWindow : Window
         {
             PlaceholderText = "Conference or agenda URL",
             MinWidth = 220,
-            MaxWidth = 720,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
         var open = Btn("Open event", () => OpenAddress(input.Text));
@@ -396,7 +407,17 @@ public sealed partial class MainWindow : Window
             if (e.Key == VirtualKey.Enter)
                 OpenAddress(input.Text);
         };
-        var intro = Column(input, open, Label("Recently opened", 20));
+        Named(input, "Conference or agenda URL");
+        void Validate() => open.IsEnabled = Links.Web(input.Text.Trim()) != null;
+        input.TextChanged += (_, _) => Validate();
+        Validate();
+        var address = new Grid { ColumnSpacing = 6 };
+        address.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        address.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        address.Children.Add(input);
+        Grid.SetColumn(open, 1);
+        address.Children.Add(open);
+        var intro = Column(address, Label("Recently opened", 18));
         var list = new ListView { SelectionMode = ListViewSelectionMode.None };
         foreach (var item in Db.Events())
         {
@@ -405,21 +426,15 @@ public sealed partial class MainWindow : Window
             var cached = Directory.Exists(folder)
                 ? Directory.EnumerateFiles(folder, "*.pdf").Count()
                 : 0;
-            var panel = Column(
-                Label(item.Title, 19),
-                Label($"{annotated} annotated page(s)   ·   {cached} cached deck(s)"),
-                Label(item.Dates + "   ·   " + new Uri(item.Url).Host),
-                Label(
-                    "Last opened "
-                        + DateTimeOffset
-                            .FromUnixTimeMilliseconds(item.Opened)
-                            .ToLocalTime()
-                            .ToString("g")
-                ),
-                Row(
-                    Btn("Open agenda", () => OpenAddress(item.Url)),
-                    Btn("Copy URL", () => Copy(item.Url)),
-                    Btn("Delete", () =>
+            var heading = Btn(item.Title, () => OpenAddress(item.Url));
+            heading.Content = Label(item.Title, 17);
+            heading.Padding = new Thickness(0, 2, 4, 2);
+            heading.BorderThickness = new Thickness(0);
+            heading.Background = new SolidColorBrush(Colors.Transparent);
+            var actions = More("Actions for " + item.Title,
+                Command("Open event in browser", () => Run(_ => Launch(item.Url))),
+                Command("Copy URL", () => Copy(item.Url)),
+                Command("Delete event", () =>
                         Run(async ct =>
                         {
                             if (
@@ -438,13 +453,18 @@ public sealed partial class MainWindow : Window
                             }
                             Show("Library");
                         })
-                    )
-                )
-            );
-            panel.Padding = new Thickness(8, 12, 8, 12);
+                ));
+            var stamp = DateTimeOffset.FromUnixTimeMilliseconds(item.Opened).ToLocalTime().ToString("g");
+            var panel = Column(heading,
+                Label(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, "Opened " + stamp }
+                    .Where(v => v.Length > 0)), 13),
+                Tools(Btn("Open agenda", () => OpenAddress(item.Url)), actions,
+                    Label($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {cached} cached {(cached == 1 ? "deck" : "decks")}", 12)));
+            panel.Spacing = 3;
+            panel.Padding = new Thickness(4, 6, 4, 6);
             list.Items.Add(panel);
         }
-        return Sections(intro, list);
+        return Sections(intro, list.Items.Count == 0 ? Label("Open a conference above to see it here.") : list);
     }
 
     public void OpenAddress(string value) => Run(ct => LoadAddress(value, false, ct));
@@ -550,9 +570,11 @@ public sealed partial class MainWindow : Window
             talk = null;
             query = "";
             agendaOffset = 0;
+            agendaFilter = "All";
+            revealTalk = null;
         }
         Show("Agenda");
-        Report($"{conference.Talks.Count} agenda entries · {conference.Zone}");
+
     }
 
     private async Task<Conference> Extract(Uri url, Conference? old, CancellationToken ct)
