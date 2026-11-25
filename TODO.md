@@ -30,3 +30,9 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 - [ ] Exercise a private Indico event, a live Google Slides download and a real configured Responses endpoint. Redirect isolation, native key storage and the webpage extraction contract were tested with temporary or simulated credentials.
 - [ ] Validate migration against a copy of a long-lived production library. The automated migration fixture covered legacy stroke payloads, notebook text, bookmarks, cache and repeat import behavior.
 - [ ] Test signed installation, upgrade and uninstall on a clean Windows machine with a distribution signing identity.
+
+## Interaction audit
+
+- [x] Compare notebook growth, PDF link targets, pen color selection and command layout with the original viewer.
+- [ ] Verify editor interactions through the running portable build.
+- [ ] Check conference cards, day navigation, results, library and settings at compact and desktop sizes.

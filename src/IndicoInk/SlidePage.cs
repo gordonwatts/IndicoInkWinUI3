@@ -19,6 +19,7 @@ internal sealed class SlidePage
     internal readonly Grid Frame = new() { Background = new SolidColorBrush(Colors.White) };
     internal int Number { get; }
     private Canvas? ink;
+    private Canvas? hotspots;
     private Image? image;
     private List<Mark> marks = [];
     private readonly Dictionary<string, List<FrameworkElement>> visuals = [];
@@ -51,7 +52,10 @@ internal sealed class SlidePage
         Frame.Height = width * ratio;
         Frame.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, Frame.Height) };
         if (ink != null)
+        {
             Draw();
+            PositionLinks();
+        }
     }
 
     internal async Task Load(PdfDocument? pdf, uint width)
@@ -76,7 +80,31 @@ internal sealed class SlidePage
             ink.PointerCaptureLost += Lost;
             ink.PointerCanceled += Lost;
             ink.Tapped += Tapped;
-            ink.RightTapped += RightTap;
+            hotspots = new Canvas();
+            foreach (var link in workspace.LinksOn(Number))
+            {
+                var button = MainWindow.Named(new Button
+                {
+                    Tag = link.Area, Padding = new Thickness(0), MinHeight = 0, MinWidth = 0,
+                    Background = new SolidColorBrush(Colors.Transparent),
+                    BorderThickness = new Thickness(0), Flyout = workspace.LinkActions(link),
+                }, "Link on slide " + Number + ": " + link.Label);
+                ToolTipService.SetToolTip(button, link.Url);
+                button.RightTapped += (_, e) => { button.Flyout.ShowAt(button); e.Handled = true; };
+                hotspots.Children.Add(button);
+            }
+            PositionLinks();
+            Frame.Children.Add(hotspots);
+            if (workspace.Book.IsNotebook)
+            {
+                var footer = MainWindow.Label("Page " + Number, 12);
+                footer.Foreground = new SolidColorBrush(Colors.DimGray);
+                footer.HorizontalAlignment = HorizontalAlignment.Right;
+                footer.VerticalAlignment = VerticalAlignment.Bottom;
+                footer.Margin = new Thickness(8);
+                footer.IsHitTestVisible = false;
+                Frame.Children.Add(footer);
+            }
             Reload();
         }
         if (pdf == null || loadedWidth == width)
@@ -89,6 +117,20 @@ internal sealed class SlidePage
         {
             target.Source = bitmap;
             loadedWidth = width;
+        }
+    }
+
+    private void PositionLinks()
+    {
+        if (hotspots == null)
+            return;
+        foreach (Button button in hotspots.Children)
+        {
+            var area = (Rect)button.Tag;
+            Canvas.SetLeft(button, area.X * Frame.Width);
+            Canvas.SetTop(button, area.Y * Frame.Height);
+            button.Width = area.Width * Frame.Width;
+            button.Height = area.Height * Frame.Height;
         }
     }
 
@@ -111,7 +153,7 @@ internal sealed class SlidePage
         ink.PointerCaptureLost -= Lost;
         ink.PointerCanceled -= Lost;
         ink.Tapped -= Tapped;
-        ink.RightTapped -= RightTap;
+        hotspots = null;
         Frame.Children.Clear();
         visuals.Clear();
         image = null;
@@ -425,21 +467,10 @@ internal sealed class SlidePage
         }
     }
 
-    private void RightTap(object sender, RightTappedRoutedEventArgs e)
-    {
-        if (ink != null)
-            e.Handled = workspace.PageLinks(ink, Number, e.GetPosition(ink));
-    }
-
     private void Tapped(object sender, TappedRoutedEventArgs e)
     {
         if (ink == null || pointer != null)
             return;
-        if (workspace.Tool == "Pan")
-        {
-            e.Handled = workspace.PageLinks(ink, Number, e.GetPosition(ink));
-            return;
-        }
         if (workspace.Tool != "Text")
             return;
         var p = e.GetPosition(ink);

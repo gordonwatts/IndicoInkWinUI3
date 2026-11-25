@@ -327,6 +327,9 @@ public sealed partial class Library : IDisposable
         });
     }
 
+    public bool HasHistory(long id, bool redo) =>
+        Rows("SELECT 1 FROM edits WHERE book=$p0 AND undone=$p1 LIMIT 1", r => r.GetInt32(0), id, redo).Count > 0;
+
     public int? History(long id, bool redo)
     {
         var entry = Rows(

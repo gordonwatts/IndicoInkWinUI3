@@ -8,64 +8,88 @@ namespace IndicoInk;
 
 internal sealed partial class Workspace
 {
-    internal bool PageLinks(FrameworkElement anchor, int number, Point? point = null)
+    internal sealed record SlideLink(string Url, string Label, Rect Area);
+    private readonly Dictionary<int, List<SlideLink>> linkCache = [];
+
+    internal List<SlideLink> LinksOn(int number)
     {
-        if (path == null)
-            return false;
-        try
+        if (linkCache.TryGetValue(number, out var known))
+            return known;
+        var result = new List<SlideLink>();
+        if (path != null)
         {
-            links ??= UglyToad.PdfPig.PdfDocument.Open(path);
-            var page = links.GetPage(number);
-            var available = page.GetHyperlinks().Where(l => Links.Https(l.Uri) != null);
-            if (point is Point hit)
+            try
             {
-                var x = page.CropBox.Bounds.Left + hit.X / anchor.ActualWidth * page.Width;
-                var y = page.CropBox.Bounds.Top - hit.Y / anchor.ActualHeight * page.Height;
-                available = available.Where(l =>
-                    x >= l.Bounds.Left
-                    && x <= l.Bounds.Right
-                    && y >= l.Bounds.Bottom
-                    && y <= l.Bounds.Top
-                );
-            }
-            var menu = new MenuFlyout();
-            foreach (var link in available)
-            {
-                var url = link.Uri;
-                var group = new MenuFlyoutSubItem
+                links ??= UglyToad.PdfPig.PdfDocument.Open(path);
+                var page = links.GetPage(number);
+                var display = page.CropBox.GetVisibleBounds(page.Rotation);
+                foreach (var link in page.GetHyperlinks())
                 {
-                    Text = string.IsNullOrWhiteSpace(link.Text) ? url : link.Text,
-                };
-                void Action(string name, Action click)
-                {
-                    var item = new MenuFlyoutItem { Text = name };
-                    item.Click += (_, _) => click();
-                    group.Items.Add(item);
+                    if (Links.BrowserAddress(link.Uri) == null)
+                        continue;
+                    var bounds = link.Bounds;
+                    var corners = new[] { bounds.TopLeft, bounds.TopRight, bounds.BottomLeft, bounds.BottomRight };
+                    var left = Math.Clamp(corners.Min(p => p.X) / display.Width, 0, 1);
+                    var right = Math.Clamp(corners.Max(p => p.X) / display.Width, 0, 1);
+                    var top = Math.Clamp(1 - corners.Max(p => p.Y) / display.Height, 0, 1);
+                    var bottom = Math.Clamp(1 - corners.Min(p => p.Y) / display.Height, 0, 1);
+                    if (right > left && bottom > top)
+                        result.Add(new(link.Uri, string.IsNullOrWhiteSpace(link.Text) ? link.Uri : link.Text,
+                            new Rect(left, top, right - left, bottom - top)));
                 }
-                Action("Open in browser", () => Host.Run(_ => Launch(url)));
-                Action("Copy link", () => Copy(url));
-                if (Links.Event(url) != null)
-                    Action("Open in IndicoInk", () => Host.OpenAddress(url));
-                Action("Download", () => Host.Run(ct => DownloadLink(url, ct)));
-                menu.Items.Add(group);
             }
-            if (menu.Items.Count == 0)
+            catch (Exception ex)
             {
-                if (point == null)
-                    Host.Report("No web links on this slide.");
-                return false;
+                Host.Report("Could not read slide links. " + ex.Message);
             }
-            if (point.HasValue)
-                menu.ShowAt(anchor, point.Value);
-            else
-                menu.ShowAt(anchor);
-            return true;
         }
-        catch (Exception ex)
+        return linkCache[number] = result;
+    }
+
+    internal MenuFlyout LinkActions(SlideLink link)
+    {
+        var menu = new MenuFlyout();
+        menu.Items.Add(Command("Open in browser", () => Host.Run(_ => Launch(link.Url))));
+        menu.Items.Add(Command("Copy link", () =>
         {
-            Host.Report("Could not read slide links. " + ex.Message);
-            return false;
+            Copy(link.Url);
+            Host.Report("Link copied.");
+        }));
+        if (Links.Event(link.Url) != null)
+            menu.Items.Add(Command("Open in IndicoInk", () => Host.OpenAddress(link.Url)));
+        if (Links.Https(link.Url) is Uri uri && System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,
+            @"\.[A-Za-z0-9]{1,8}$"))
+            menu.Items.Add(Command("Download", () => Host.Run(ct => DownloadLink(link.Url, ct))));
+        return menu;
+    }
+
+    internal void PageLinks(FrameworkElement anchor, int number)
+    {
+        var available = LinksOn(number);
+        if (available.Count == 0)
+        {
+            Host.Report("No web links on this slide.");
+            return;
         }
+        if (available.Count == 1)
+        {
+            LinkActions(available[0]).ShowAt(anchor);
+            return;
+        }
+        var menu = new MenuFlyout();
+        foreach (var link in available)
+        {
+            var group = new MenuFlyoutSubItem { Text = link.Label };
+            var actions = LinkActions(link);
+            while (actions.Items.Count > 0)
+            {
+                var item = actions.Items[0];
+                actions.Items.RemoveAt(0);
+                group.Items.Add(item);
+            }
+            menu.Items.Add(group);
+        }
+        menu.ShowAt(anchor);
     }
 
     private async Task DownloadLink(string address, CancellationToken ct)

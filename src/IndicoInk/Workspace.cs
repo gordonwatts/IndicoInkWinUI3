@@ -43,6 +43,10 @@ internal sealed partial class Workspace : IDisposable
         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden,
         Width = 66,
     };
+    private readonly CheckBox onlyMarked = new() { Content = "Show only annotated slides" };
+    private readonly TextBlock zoomLabel = Label("100%", 12);
+    private Button undo = null!, redo = null!;
+    private Action<int>? followReference;
     private readonly TextBlock count = Label("");
     private readonly ComboBox tool = new()
     {
@@ -86,26 +90,38 @@ internal sealed partial class Workspace : IDisposable
     {
         if (path != null)
             pdf = await Slides.Open(path);
-        int n = pdf == null ? Math.Max(1, saved.Pages) : (int)pdf.PageCount;
+        int n = pdf == null ? Math.Max(saved.Pages, annotated.DefaultIfEmpty(0).Max() + 1) : (int)pdf.PageCount;
         for (int i = 1; i <= n; i++)
             Append(i);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroll, "SlideRoll");
         scroll.Content = roll;
         count.Text = "/ " + n;
         jump.Maximum = n;
-        var colors = new ComboBox
+        var colors = new DropDownButton { Content = Swatch(Color) };
+        var palette = new MenuFlyout();
+        colors.Flyout = palette;
+        for (var i = 0; i < Host.Prefs.Colors.Length; i++)
         {
-            ItemsSource = Host.Prefs.Colors,
-            SelectedIndex = Host.Prefs.ColorIndex,
-        };
-        colors.SelectionChanged += (_, _) =>
-        {
-            if (colors.SelectedIndex >= 0)
+            var slot = i;
+            var hex = Host.Prefs.Colors[i];
+            var choice = new ToggleMenuFlyoutItem
             {
-                Host.Prefs = Host.Prefs with { ColorIndex = colors.SelectedIndex };
+                Text = ColorName(hex),
+                Icon = new FontIcon { Glyph = "■", Foreground = new SolidColorBrush(InkColor(hex)) },
+                IsChecked = i == Host.Prefs.ColorIndex,
+            };
+            choice.Click += (_, _) =>
+            {
+                Host.Prefs = Host.Prefs with { ColorIndex = slot };
                 Host.SavePrefs();
-            }
-        };
+                colors.Content = Swatch(Color);
+                ToolTipService.SetToolTip(colors, "Pen color · " + ColorName(Color));
+                foreach (ToggleMenuFlyoutItem option in palette.Items)
+                    option.IsChecked = option == choice;
+            };
+            palette.Items.Add(choice);
+        }
+        ToolTipService.SetToolTip(colors, "Pen color · " + ColorName(Color));
         var width = new NumberBox
         {
             Minimum = .5,
@@ -141,66 +157,75 @@ internal sealed partial class Workspace : IDisposable
             if (!positionUpdate && double.IsFinite(e.NewValue))
                 Go((int)e.NewValue);
         };
-        var nav = Tools(
-            Btn("‹ Agenda", Host.BackToAgenda),
-            Label(Talk.Title, 18),
-            Btn("Export talk", () => Host.ExportTalk(Talk)),
-            Btn(Book.IsNotebook ? "Open slides" : "Notebook", () =>
-            {
-                if (!Book.IsNotebook)
-                    Host.SwitchWorkspace(Talk, null);
-                else if (Preferred() is Material m)
-                    Host.SwitchWorkspace(Talk, m);
-            }),
-            Btn("Copy talk URL", () => Copy(Talk.Url))
-        );
-        var bar = Tools(
-            Btn("Home", () => Go(1)),
-            Btn("‹", () => Go(current - 1)),
-            jump,
-            count,
-            Btn("›", () => Go(current + 1)),
-            marked,
-            tool,
-            width,
-            colors,
-            Btn("Add text", () => Host.Run(_ => pages[current - 1].AddText())),
-            Btn("Undo", () => History(false)),
-            Btn("Redo", () => History(true)),
-            Btn("−", () => Zoom(scroll.ZoomFactor / 1.25f)),
-            Btn("+", () => Zoom(scroll.ZoomFactor * 1.25f)),
-            Btn("Fit", () => Zoom(1))
-        );
-        var head = Column(nav, bar);
+        var heading = Label(Talk.Title, 18);
+        heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+        heading.TextTrimming = TextTrimming.CharacterEllipsis;
+        heading.MaxLines = 2;
+        ToolTipService.SetToolTip(heading, Talk.Title);
+        var actions = Tools();
+        if (!Book.IsNotebook || Preferred() != null)
+            actions.Children.Add(Btn(Book.IsNotebook ? "Open slides" : "Notebook",
+                () => Host.SwitchWorkspace(Talk, Book.IsNotebook ? Preferred() : null)));
+        actions.Children.Add(IconButton(Symbol.Save, "Export talk", () => Host.ExportTalk(Talk)));
+        var extra = new List<MenuFlyoutItemBase> { Command("Copy talk URL", () => Copy(Talk.Url)) };
+        if (material != null)
+            extra.Add(Command("Copy slide URL", () => Copy(material.Url)));
+        extra.Add(Command("Full screen (F11)", Host.ToggleFullscreen));
+        actions.Children.Add(More("Talk actions", extra.ToArray()));
+        var header = new Grid { ColumnSpacing = 8 };
+        header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        header.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        header.Children.Add(IconButton(Symbol.Back, "Back to agenda", Host.BackToAgenda));
+        Grid.SetColumn(heading, 1);
+        header.Children.Add(heading);
+        Grid.SetColumn(actions, 2);
+        header.Children.Add(actions);
+
+        var navigate = new Button { Content = "Pages" };
+        var navigation = Column(Tools(IconButton(Symbol.Home, "First page", () => Go(1)),
+            jump, count), Named(marked, "Annotated pages"));
+        if (!Book.IsNotebook)
+        {
+            onlyMarked.Click += (_, _) => ApplyBuilds();
+            navigation.Children.Add(onlyMarked);
+            allPages.Visibility = Visibility.Collapsed;
+            allPages.Click += (_, _) => ApplyBuilds();
+            navigation.Children.Add(allPages);
+        }
+        navigate.Flyout = new Flyout { Content = navigation };
+        undo = IconButton(Symbol.Undo, "Undo", () => History(false));
+        redo = IconButton(Symbol.Redo, "Redo", () => History(true));
+        UpdateHistory();
+        var bar = Tools(Named(tool, "Annotation tool"), Named(colors, "Pen color"),
+            Named(width, "Pen thickness"), IconButton(Symbol.Font, "Add text", () => Host.Run(_ => pages[current - 1].AddText())),
+            undo, redo, IconButton(Symbol.Back, "Previous page", () => Go(current - 1)),
+            navigate, IconButton(Symbol.Forward, "Next page", () => Go(current + 1)),
+            IconButton(Symbol.ZoomOut, "Zoom out", () => Zoom(scroll.ZoomFactor / 1.25f)),
+            Named(zoomLabel, "Zoom level"), IconButton(Symbol.ZoomIn, "Zoom in", () => Zoom(scroll.ZoomFactor * 1.25f)),
+            Btn("Fit", () => Zoom(1)));
+        void PageLabel() => navigate.Content = $"{(Book.IsNotebook ? "Page" : "Slide")} {current} / {pages.Count}";
+        updatePageLabel = PageLabel;
+        PageLabel();
         FrameworkElement content = scroll;
         if (Book.IsNotebook)
         {
-            head.Children.Add(Btn("Add note page", () =>
-                {
-                    Append(pages.Count + 1);
-                    jump.Maximum = pages.Count;
-                    count.Text = "/ " + pages.Count;
-                    SizePages();
-                    Go(pages.Count);
-                    Save();
-                }));
+            bar.Children.Add(IconButton(Symbol.Add, "Add note page", () =>
+            {
+                AddBlankPage();
+                Go(pages.Count);
+                Save();
+            }));
             content = await ReferencePane();
         }
-        else if (material != null)
+        else
         {
-            allPages.Visibility = Visibility.Collapsed;
-            allPages.Click += (_, _) => ApplyBuilds();
-            var linkButton = new Button { Content = "Page links" };
+            var linkButton = new Button { Content = new SymbolIcon(Symbol.Link) };
             linkButton.Click += (_, _) => PageLinks(linkButton, current);
-            head.Children.Add(
-                Tools(
-                    Label(material.Title),
-                    Btn("Copy slide URL", () => Copy(material.Url)),
-                    linkButton,
-                    allPages
-                )
-            );
+            bar.Children.Add(Named(linkButton, "Page links"));
         }
+        var head = Column(header, bar);
+        head.Spacing = 5;
         Root = Sections(head, content);
         scroll.SizeChanged += (_, _) =>
         {
@@ -246,6 +271,18 @@ internal sealed partial class Workspace : IDisposable
         Key(VirtualKey.E, VirtualKeyModifiers.Control, () => tool.SelectedItem = "Eraser");
         Key(VirtualKey.PageDown, 0, () => Go(current + 1));
         Key(VirtualKey.PageUp, 0, () => Go(current - 1));
+    }
+
+    private Action? updatePageLabel;
+
+    private void AddBlankPage()
+    {
+        Append(pages.Count + 1);
+        jump.Maximum = pages.Count;
+        count.Text = "/ " + pages.Count;
+        SizePages();
+        updatePageLabel?.Invoke();
+        Queue();
     }
 
     private void Append(int number)
@@ -308,7 +345,15 @@ internal sealed partial class Workspace : IDisposable
                         p.Release();
                     y = end + roll.Spacing;
                 }
+                if (visible.Count == 0)
+                    return;
+                if (scroll.ScrollableHeight > 0 && Math.Abs(scroll.ScrollableHeight - scroll.VerticalOffset) < 1)
+                    nearest = pages.Last(p => p.Frame.Visibility == Visibility.Visible).Number;
+                if (current != nearest)
+                    followReference?.Invoke(nearest);
                 current = nearest;
+                updatePageLabel?.Invoke();
+                zoomLabel.Text = $"{Math.Round(z * 100)}%";
                 if (saveAfterScroll)
                 {
                     Save();
@@ -385,7 +430,10 @@ internal sealed partial class Workspace : IDisposable
             .Sum(p => p.Frame.Height + roll.Spacing);
         Root.UpdateLayout();
         scroll.ChangeView(null, y * scroll.ZoomFactor, null, true);
+        if (current != page)
+            followReference?.Invoke(page);
         current = page;
+        updatePageLabel?.Invoke();
         Queue();
     }
 
@@ -406,11 +454,35 @@ internal sealed partial class Workspace : IDisposable
         else
             annotated.Add(page);
         Marked();
+        UpdateHistory();
+        if (Book.IsNotebook && annotated.Contains(page) && page == pages.Count)
+        {
+            AddBlankPage();
+            Save();
+        }
+        if (onlyMarked.IsChecked == true)
+            ApplyBuilds();
         if (Book.IsNotebook && reference > 0 && Host.Db.Reference(Id, page) == null)
             Host.Db.Reference(Id, page, reference);
     }
 
-    private void Marked() => marked.ItemsSource = annotated.Order().ToList();
+    private void Marked()
+    {
+        marked.ItemsSource = annotated.Order().ToList();
+        marked.IsEnabled = annotated.Count > 0;
+        onlyMarked.IsEnabled = annotated.Count > 0;
+        if (annotated.Count == 0 && onlyMarked.IsChecked == true)
+        {
+            onlyMarked.IsChecked = false;
+            ApplyBuilds();
+        }
+    }
+
+    private void UpdateHistory()
+    {
+        undo.IsEnabled = Host.Db.HasHistory(Id, false);
+        redo.IsEnabled = Host.Db.HasHistory(Id, true);
+    }
 
     private Material? Preferred() => Host.DefaultDeck(Talk);
 
@@ -457,37 +529,81 @@ internal sealed partial class Workspace : IDisposable
                 image.Source = img;
         }
         await Display();
-        button.ValueChanged += (_, e) =>
+        Named(button, "Reference slide number");
+        bool following = false;
+        button.ValueChanged += async (_, e) =>
         {
             if (!double.IsFinite(e.NewValue))
                 return;
             reference = (int)e.NewValue;
-            Host.Db.Reference(Id, current, reference);
-            Host.Run(_ => Display());
+            if (!following)
+                Host.Db.Reference(Id, current, reference);
+            try { await Display(); }
+            catch (Exception ex) { if (!disposed) Host.Report("Could not display slide. " + ex.Message); }
+        };
+        followReference = page =>
+        {
+            if (Host.Db.Reference(Id, page) is not int stored)
+                return;
+            following = true;
+            try { button.Value = Math.Clamp(stored, 1, (int)doc.PageCount); }
+            finally { following = false; }
         };
         var grid = new Grid();
-        grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
-        grid.ColumnDefinitions.Add(new() { Width = new GridLength(10) });
-        grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         var left = Sections(Tools(Label("Reference slide"), button), image);
-        var drag = new Thumb
+        var drag = Named(new Thumb
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,
             VerticalAlignment = VerticalAlignment.Stretch,
-        };
-        drag.DragDelta += (_, e) =>
+            IsTabStop = true,
+        }, "Resize reference slide and notes");
+        bool stacked = false;
+        double fraction = Math.Clamp(Host.Db.Setting<double?>("referenceFraction") ?? .45, .2, .8);
+        void Place()
         {
-            double w = Math.Clamp(
-                grid.ColumnDefinitions[0].ActualWidth + e.HorizontalChange,
-                100,
-                Math.Max(100, grid.ActualWidth - 120)
-            );
-            grid.ColumnDefinitions[0].Width = new GridLength(w);
+            var first = new GridLength(fraction, GridUnitType.Star);
+            var second = new GridLength(1 - fraction, GridUnitType.Star);
+            grid.RowDefinitions.Clear();
+            grid.ColumnDefinitions.Clear();
+            Grid.SetRow(drag, stacked ? 1 : 0);
+            Grid.SetRow(scroll, stacked ? 2 : 0);
+            Grid.SetColumn(drag, stacked ? 0 : 1);
+            Grid.SetColumn(scroll, stacked ? 0 : 2);
+            foreach (var length in new[] { first, new GridLength(8), second })
+            {
+                if (stacked)
+                    grid.RowDefinitions.Add(new() { Height = length });
+                else
+                    grid.ColumnDefinitions.Add(new() { Width = length });
+            }
+        }
+        void Adjust(double delta)
+        {
+            fraction = Math.Clamp(fraction + delta, .2, .8);
+            Place();
+        }
+        drag.DragDelta += (_, e) => Adjust(stacked ? e.VerticalChange / Math.Max(1, grid.ActualHeight)
+            : e.HorizontalChange / Math.Max(1, grid.ActualWidth));
+        drag.DragCompleted += (_, _) => Host.Db.Setting("referenceFraction", fraction);
+        drag.KeyDown += (_, e) =>
+        {
+            if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down))
+                return;
+            Adjust(e.Key is VirtualKey.Left or VirtualKey.Up ? -.05 : .05);
+            Host.Db.Setting("referenceFraction", fraction);
+            e.Handled = true;
+        };
+        Place();
+        grid.SizeChanged += (_, e) =>
+        {
+            bool portrait = e.NewSize.Width < 560 || e.NewSize.Width < e.NewSize.Height;
+            if (stacked == portrait)
+                return;
+            stacked = portrait;
+            Place();
         };
         grid.Children.Add(left);
-        Grid.SetColumn(drag, 1);
         grid.Children.Add(drag);
-        Grid.SetColumn(scroll, 2);
         grid.Children.Add(scroll);
         return grid;
     }

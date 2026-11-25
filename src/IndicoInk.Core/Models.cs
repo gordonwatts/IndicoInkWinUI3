@@ -59,6 +59,10 @@ public sealed record Material(string Title, string Url, string Mime = "", bool A
 
 public static class Links
 {
+    public static Uri? BrowserAddress(string value) =>
+        Uri.TryCreate(value, UriKind.Absolute, out var url)
+        && url.Scheme is "http" or "https" && url.UserInfo.Length == 0 ? url : null;
+
     public static Uri? Https(string? value, Uri? basis = null) =>
         Uri.TryCreate(basis, value, out var url)
         && url.Scheme == "https"

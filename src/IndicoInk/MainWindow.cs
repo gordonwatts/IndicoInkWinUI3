@@ -83,7 +83,7 @@ public sealed partial class MainWindow : Window
         root.Children.Add(title);
         Grid.SetRow(body, 1);
         root.Children.Add(body);
-        var feedback = Row(cancel, retry, status);
+        var feedback = Tools(cancel, retry, status);
         Grid.SetRow(feedback, 2);
         root.Children.Add(feedback);
         cancel.Click += (_, _) =>
@@ -131,6 +131,7 @@ public sealed partial class MainWindow : Window
         };
         AddKey(VirtualKey.L, VirtualKeyModifiers.Menu, () => Show("Library"));
         AddKey(VirtualKey.A, VirtualKeyModifiers.Menu, () => Show("Agenda"));
+        AddKey(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullscreen);
         var pos = Db.Setting<Placement>("window");
         if (
             pos is { Width: >= 480, Height: >= 350 }
@@ -169,6 +170,10 @@ public sealed partial class MainWindow : Window
                 Db.Setting("window", last);
         };
     }
+
+    internal void ToggleFullscreen() => AppWindow.SetPresenter(
+        AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen
+            ? AppWindowPresenterKind.Default : AppWindowPresenterKind.FullScreen);
 
     private void AddKey(VirtualKey key, VirtualKeyModifiers mods, Action action)
     {
@@ -223,15 +228,13 @@ public sealed partial class MainWindow : Window
     internal static ScrollViewer Scroll(UIElement el) =>
         new() { Content = el, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
 
-    internal static ScrollViewer Tools(params FrameworkElement[] items) =>
-        new()
-        {
-            Content = Row(items),
-            HorizontalScrollMode = ScrollMode.Enabled,
-            HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
-            VerticalScrollMode = ScrollMode.Disabled,
-            VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
-        };
+    internal static ActionPanel Tools(params FrameworkElement[] items)
+    {
+        var panel = new ActionPanel();
+        foreach (var item in items)
+            panel.Children.Add(item);
+        return panel;
+    }
 
     internal static Grid Sections(FrameworkElement top, FrameworkElement content)
     {
@@ -318,8 +321,8 @@ public sealed partial class MainWindow : Window
 
     internal static async Task Launch(string value)
     {
-        if (Links.Https(value) is Uri u)
-            await Launcher.LaunchUriAsync(u);
+        if (Links.BrowserAddress(value) is not Uri u || !await Launcher.LaunchUriAsync(u))
+            throw new InvalidOperationException("Windows could not open this web link.");
     }
 
     private sealed class DialogOwner(nint handle) : System.Windows.Forms.IWin32Window

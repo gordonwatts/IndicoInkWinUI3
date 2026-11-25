@@ -138,7 +138,7 @@ internal sealed class PdfLinks : IDisposable
     public IEnumerable<(string Label, string Url)> Page(int number) =>
         doc?.GetPage(number)
             .GetHyperlinks()
-            .Where(l => Links.Https(l.Uri) != null)
+            .Where(l => Links.BrowserAddress(l.Uri) != null)
             .Select(l => (string.IsNullOrWhiteSpace(l.Text) ? l.Uri : l.Text, l.Uri))
         ?? [];
 
