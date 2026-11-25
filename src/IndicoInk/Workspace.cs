@@ -52,11 +52,9 @@ internal sealed partial class Workspace : IDisposable
     private Button undo = null!, redo = null!;
     private Action<int>? followReference;
     private readonly TextBlock count = Label("");
-    private readonly ComboBox tool = new()
-    {
-        ItemsSource = new[] { "Pen", "Text", "Eraser", "Pan" },
-        SelectedIndex = 0,
-    };
+    private readonly Dictionary<string, ToggleButton> toolButtons = [];
+    private Flyout? toolFlyout;
+    internal SlidePage? TextPage { get; set; }
     private readonly HashSet<int> annotated;
     private readonly ListView pageList = new()
     {
@@ -78,7 +76,7 @@ internal sealed partial class Workspace : IDisposable
         reference = 1;
     private readonly ViewState saved;
     internal FrameworkElement Root { get; private set; } = null!;
-    internal string Tool => tool.SelectedItem as string ?? "Pen";
+    internal string Tool { get; private set; } = "Pen";
     internal string Color => Host.Prefs.Colors[Host.Prefs.ColorIndex];
     internal float Thickness => Host.Prefs.Thickness;
 
@@ -139,7 +137,6 @@ internal sealed partial class Workspace : IDisposable
         };
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(width, "Pen thickness");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(colors, "Pen color");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(tool, "Annotation tool");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(jump, "Page number");
         width.ValueChanged += (_, e) =>
         {
@@ -222,8 +219,19 @@ internal sealed partial class Workspace : IDisposable
         undo = IconButton(Symbol.Undo, "Undo", () => History(false));
         redo = IconButton(Symbol.Redo, "Redo", () => History(true));
         UpdateHistory();
-        var pens = Row(Named(tool, "Annotation tool"), Named(colors, "Pen color"), Named(width, "Pen thickness"));
-        var edits = Row(IconButton(Symbol.Font, referenceStart.HasValue ? "Add reference text" : "Add text", () => Host.Run(_ => pages[current - 1].AddText())), undo, redo);
+        var tools = Row();
+        foreach (string name in new[] { "Pen", "Text", "Eraser", "Pan" })
+        {
+            var button = Named(new ToggleButton { Content = name, IsChecked = name == Tool },
+                referenceStart.HasValue ? "Reference " + name : name);
+            ToolTipService.SetToolTip(button, name == "Text" ? "Text (Ctrl+T) · Click the page to type" : name);
+            button.Click += (_, _) => SelectTool(name);
+            toolButtons.Add(name, button);
+            tools.Children.Add(button);
+        }
+        tools.Spacing = 2;
+        var pens = Row(Named(colors, "Pen color"), Named(width, "Pen thickness"));
+        var edits = Row(undo, redo);
         var paging = Row(IconButton(Symbol.Back, referenceStart == null ? "Previous page" : "Previous reference slide", () => Step(-1)), navigate,
             IconButton(Symbol.Forward, referenceStart == null ? "Next page" : "Next reference slide", () => Step(1)));
         var zoom = Row(IconButton(Symbol.ZoomOut, "Zoom out", () => Zoom(scroll.ZoomFactor / 1.25f)),
@@ -236,13 +244,13 @@ internal sealed partial class Workspace : IDisposable
             var referenceTools = new DropDownButton
             {
                 Content = new SymbolIcon(Symbol.Edit),
-                Flyout = new Flyout { Content = Column(pens, edits, zoom) }
+                Flyout = toolFlyout = new Flyout { Content = Column(tools, pens, edits, zoom) }
             };
             bar.Children.Add(Named(referenceTools, "Reference slide tools"));
             bar.Children.Add(paging);
         }
         else
-            foreach (var group in new[] { pens, edits, paging, zoom }) bar.Children.Add(group);
+            foreach (var group in new[] { tools, pens, edits, paging, zoom }) bar.Children.Add(group);
         void PageLabel() => navigate.Content = $"{(Book.IsNotebook ? "Page" : referenceStart == null ? "Slide" : "Reference")} {current} / {pages.Count}";
         updatePageLabel = PageLabel;
         PageLabel();
@@ -305,15 +313,18 @@ internal sealed partial class Workspace : IDisposable
             {
                 // The reference viewer and the notebook share one window. Route the
                 // shortcut only to the pane containing keyboard focus.
-                if (referenceEditor?.Root.XamlRoot != null)
+                if (Root.XamlRoot == null) return;
+                var focused = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
+                bool inside = false;
+                while (focused != null)
                 {
-                    var focused = FocusManager.GetFocusedElement(Root.XamlRoot) as DependencyObject;
-                    while (focused != null)
-                    {
-                        if (focused == referenceEditor.Root) return;
-                        focused = VisualTreeHelper.GetParent(focused);
-                    }
+                    if (focused is TextBox || focused == referenceEditor?.Root) return;
+                    if ((k == VirtualKey.Left || k == VirtualKey.Right) && focused is Thumb or NumberBox or ListView)
+                        return;
+                    if (focused == Root) { inside = true; break; }
+                    focused = VisualTreeHelper.GetParent(focused);
                 }
+                if (referenceStart.HasValue && !inside) return;
                 action();
                 e.Handled = true;
             };
@@ -321,11 +332,40 @@ internal sealed partial class Workspace : IDisposable
         }
         Key(VirtualKey.Z, VirtualKeyModifiers.Control, () => History(false));
         Key(VirtualKey.Y, VirtualKeyModifiers.Control, () => History(true));
-        Key(VirtualKey.T, VirtualKeyModifiers.Control, () => tool.SelectedItem = "Text");
-        Key(VirtualKey.P, VirtualKeyModifiers.Control, () => tool.SelectedItem = "Pen");
-        Key(VirtualKey.E, VirtualKeyModifiers.Control, () => tool.SelectedItem = "Eraser");
+        Key(VirtualKey.T, VirtualKeyModifiers.Control, () => SelectTool("Text"));
+        Key(VirtualKey.P, VirtualKeyModifiers.Control, () => SelectTool("Pen"));
+        Key(VirtualKey.E, VirtualKeyModifiers.Control, () => SelectTool("Eraser"));
+        Key(VirtualKey.Right, 0, () => Step(1));
+        Key(VirtualKey.Left, 0, () => Step(-1));
         Key(VirtualKey.PageDown, 0, () => Step(1));
         Key(VirtualKey.PageUp, 0, () => Step(-1));
+    }
+
+    internal bool IsReference => referenceStart.HasValue;
+
+    internal Windows.Foundation.Rect RollBounds(FrameworkElement frame)
+    {
+        var origin = scroll.TransformToVisual(frame).TransformPoint(new(0, 0));
+        var visible = new Windows.Foundation.Rect(origin.X, origin.Y,
+            scroll.ActualWidth / scroll.ZoomFactor, scroll.ActualHeight / scroll.ZoomFactor);
+        visible.Intersect(new(0, 0, frame.Width, frame.Height));
+        return visible.IsEmpty ? new(0, 0, frame.Width, frame.Height) : visible;
+    }
+
+    private void SelectTool(string name)
+    {
+        TextPage?.FinishText(true);
+        Tool = name;
+        foreach (var (label, button) in toolButtons)
+            button.IsChecked = label == name;
+        foreach (var page in pages) page.UpdateTool();
+        toolFlyout?.Hide();
+    }
+
+    internal void SaveText()
+    {
+        TextPage?.FinishText(true);
+        referenceEditor?.SaveText();
     }
 
     private Action? updatePageLabel;
@@ -498,6 +538,7 @@ internal sealed partial class Workspace : IDisposable
 
     private void History(bool redo)
     {
+        TextPage?.FinishText(true);
         if (Host.Db.History(Id, redo) is int page)
         {
             pages[page - 1].Reload();
@@ -650,6 +691,7 @@ internal sealed partial class Workspace : IDisposable
     {
         if (disposed)
             return;
+        SaveText();
         Save();
         disposed = true;
         update.Stop();

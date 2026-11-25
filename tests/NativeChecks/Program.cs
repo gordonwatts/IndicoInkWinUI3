@@ -90,6 +90,22 @@ internal static class Program
         Console.WriteLine(
             "PASS native PDF download, validation, offline cache, page rendering and stroke compositing."
         );
+        using (var darkSlide = new Bitmap(400, 200))
+        using (var gfx = Graphics.FromImage(darkSlide))
+        {
+            gfx.Clear(Color.Black);
+            Artwork.Paint(gfx, new("note", "#202124", 1, [new(.9f, .96f)], "First line\nSecond line", .3f), 400, 200);
+            // The whole card shifts inward from the lower right. Sample its blank padding
+            // and check both text lines so bare black text on a black slide cannot pass.
+            if (darkSlide.GetPixel(285, 196).R < 215 || darkSlide.GetPixel(275, 196).R != 0)
+                throw new Exception("Exported note backing is missing or extends past its expected bounds.");
+            var textRows = Enumerable.Range(0, 196).Where(y =>
+                Enumerable.Range(289, 83).Any(x => darkSlide.GetPixel(x, y).R < 128) &&
+                darkSlide.GetPixel(285, y).R > 215).ToList();
+            if (!textRows.Zip(textRows.Skip(1)).Any(pair => pair.Second > pair.First + 1))
+                throw new Exception("Both lines should be legible on the dark slide.");
+        }
+        Console.WriteLine("PASS exported multiline note contrast and placement at the page edge.");
         var id = db.Open(b);
         db.Change(id, [new(1, null, new("s", "#111111", 2, [new(.5f, .5f)]))]);
         var newPdf = Path.Combine(temp, "updated.pdf");

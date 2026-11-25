@@ -41,13 +41,22 @@ internal static class Artwork
         if (m.Text != null)
         {
             using var font = new Font("Segoe UI", Math.Max(8, .019f * w), GraphicsUnit.Pixel);
-            gfx.DrawString(
-                m.Text,
-                font,
-                brush,
-                new RectangleF(p.X * w, p.Y * h, m.TextWidth * w, h - p.Y * h),
-                StringFormat.GenericTypographic
-            );
+            using var format = StringFormat.GenericTypographic;
+            var width = Math.Clamp(m.TextWidth * w, 1, w);
+            var padding = Math.Min(8f, width / 5);
+            var innerWidth = Math.Max(1, width - 2 * padding);
+            var textSize = gfx.MeasureString(m.Text, font, (int)Math.Ceiling(innerWidth), format);
+            var height = Math.Min(h, (float)Math.Ceiling(textSize.Height) + 2 * padding);
+            var x = Math.Clamp(p.X * w, 0, w - width);
+            var y = Math.Clamp(p.Y * h, 0, h - height);
+            var color = brush.Color;
+            var lightText = .299 * color.R + .587 * color.G + .114 * color.B > 180;
+            using var backing = new SolidBrush(Color.FromArgb(245, lightText ? Color.DarkSlateGray : Color.White));
+            using var outline = new Pen(Color.DimGray, Math.Max(1, w / 800f));
+            gfx.FillRectangle(backing, x, y, width, height);
+            gfx.DrawRectangle(outline, x, y, width, height);
+            gfx.DrawString(m.Text, font, brush, new RectangleF(x + padding, y + padding,
+                innerWidth, Math.Max(1, height - padding)), format);
         }
         else
         {

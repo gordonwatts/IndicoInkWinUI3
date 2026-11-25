@@ -12,7 +12,7 @@ using Windows.Foundation;
 
 namespace IndicoInk;
 
-internal sealed class SlidePage
+internal sealed partial class SlidePage
 {
     private readonly Workspace workspace;
     private readonly double ratio;
@@ -30,11 +30,6 @@ internal sealed class SlidePage
     private Polyline? preview;
     private bool erasing;
     private Point? panPosition;
-    private Mark? moving;
-    private bool resizing;
-    private Point dragOrigin;
-    private Mark? dragged;
-
     internal SlidePage(Workspace w, int n, double ratio)
     {
         workspace = w;
@@ -55,6 +50,7 @@ internal sealed class SlidePage
         {
             Draw();
             PositionLinks();
+            SizeNotes();
         }
     }
 
@@ -79,7 +75,6 @@ internal sealed class SlidePage
             ink.PointerReleased += Released;
             ink.PointerCaptureLost += Lost;
             ink.PointerCanceled += Lost;
-            ink.Tapped += Tapped;
             hotspots = new Canvas();
             foreach (var link in workspace.LinksOn(Number))
             {
@@ -109,6 +104,7 @@ internal sealed class SlidePage
                 footer.IsHitTestVisible = false;
                 Frame.Children.Add(footer);
             }
+            AttachNotes();
             Reload();
         }
         if (pdf == null || loadedWidth == width)
@@ -142,6 +138,7 @@ internal sealed class SlidePage
     {
         if (ink != null)
         {
+            ResetNotes();
             marks = workspace.Host.Db.Marks(workspace.Id, Number);
             Draw();
         }
@@ -149,14 +146,16 @@ internal sealed class SlidePage
 
     internal void Release()
     {
-        if (ink == null || pointer != null)
+        if (ink == null || pointer != null || activeNote != null || cards.Values.Any(c => c.Dragging))
             return;
         ink.PointerPressed -= Pressed;
         ink.PointerMoved -= Moved;
         ink.PointerReleased -= Released;
         ink.PointerCaptureLost -= Lost;
         ink.PointerCanceled -= Lost;
-        ink.Tapped -= Tapped;
+        ResetNotes();
+        notes = null;
+        placement = null;
         hotspots = null;
         Frame.Children.Clear();
         visuals.Clear();
@@ -184,6 +183,7 @@ internal sealed class SlidePage
 
     private void RemoveVisual(string id)
     {
+        if (cards.Remove(id, out var card)) notes?.Children.Remove(card);
         if (ink != null && visuals.Remove(id, out var elements))
             foreach (var element in elements)
                 ink.Children.Remove(element);
@@ -206,18 +206,7 @@ internal sealed class SlidePage
         var color = Brush(m.Color);
         if (m.Text != null)
         {
-            var text = new TextBlock
-            {
-                Text = m.Text,
-                FontSize = Math.Max(8, .019 * w),
-                Foreground = color,
-                Width = m.TextWidth * w,
-                TextWrapping = TextWrapping.Wrap,
-                IsHitTestVisible = false,
-            };
-            Canvas.SetLeft(text, p.X * w);
-            Canvas.SetTop(text, p.Y * h);
-            Add(text);
+            if (!cards.ContainsKey(m.Id)) AddCard(m);
         }
         else
         {
@@ -275,6 +264,18 @@ internal sealed class SlidePage
             && !p.Properties.IsBarrelButtonPressed
         )
             return;
+        if (workspace.TextPage is SlidePage editing)
+        {
+            editing.FinishText(true);
+            e.Handled = true;
+            return;
+        }
+        if (workspace.Tool == "Text")
+        {
+            PlaceText(p.Position);
+            e.Handled = true;
+            return;
+        }
         erasing =
             workspace.Tool == "Eraser"
             || p.Properties.IsEraser
@@ -288,18 +289,6 @@ internal sealed class SlidePage
             e.Handled = true;
             return;
         }
-        if (!erasing && workspace.Tool == "Text")
-        {
-            moving = Hit(p.Position);
-            if (moving?.Text == null)
-            {
-                moving = null;
-                return;
-            }
-            dragOrigin = p.Position;
-            dragged = null;
-            resizing = p.Position.X > (moving.Points[0].X + moving.TextWidth) * Frame.Width - 16;
-        }
         pointer = e.Pointer.PointerId;
         ink.CapturePointer(e.Pointer);
         e.Handled = true;
@@ -309,8 +298,6 @@ internal sealed class SlidePage
             Erase(p.Position);
             return;
         }
-        if (moving != null)
-            return;
         points = [SampleOf(p)];
         preview = new Polyline
         {
@@ -344,37 +331,6 @@ internal sealed class SlidePage
             var next = e.GetCurrentPoint(null).Position;
             workspace.Pan(last.X - next.X, last.Y - next.Y);
             panPosition = next;
-            return;
-        }
-        if (moving != null)
-        {
-            var dx = p.Position.X - dragOrigin.X;
-            var dy = p.Position.Y - dragOrigin.Y;
-            if (Math.Abs(dx) + Math.Abs(dy) < 4 && dragged == null)
-                return;
-            var a = moving.Points[0];
-            dragged = resizing
-                ? moving with
-                {
-                    TextWidth = (float)
-                        Math.Clamp(
-                            moving.TextWidth + dx / Frame.Width,
-                            .06,
-                            Math.Max(.06, 1 - a.X)
-                        ),
-                }
-                : moving with
-                {
-                    Points =
-                    [
-                        new(
-                            (float)Math.Clamp(a.X + dx / Frame.Width, 0, 1 - moving.TextWidth),
-                            (float)Math.Clamp(a.Y + dy / Frame.Height, 0, .98)
-                        ),
-                    ],
-                };
-            RemoveVisual(moving.Id);
-            DrawMark(dragged);
             return;
         }
         foreach (var q in e.GetIntermediatePoints(ink).Reverse())
@@ -419,13 +375,6 @@ internal sealed class SlidePage
         List<Edit> edits = [];
         if (erasing)
             edits.AddRange(erased);
-        else if (moving != null && dragged != null)
-            edits.Add(new(Number, moving, dragged));
-        else if (moving != null)
-        {
-            var m = moving;
-            workspace.Host.Run(_ => EditText(m, m.Points[0]));
-        }
         else if (points.Count > 0)
             edits.Add(
                 new(Number, null, new(Mark.NewId(), workspace.Color, workspace.Thickness, points))
@@ -435,8 +384,6 @@ internal sealed class SlidePage
         if (preview != null)
             ink?.Children.Remove(preview);
         preview = null;
-        moving = null;
-        dragged = null;
         points = [];
         Commit(edits);
     }
@@ -469,81 +416,5 @@ internal sealed class SlidePage
             Reload();
             workspace.Host.Report("Could not save this edit. " + e.Message);
         }
-    }
-
-    private void Tapped(object sender, TappedRoutedEventArgs e)
-    {
-        if (ink == null || pointer != null)
-            return;
-        if (workspace.Tool != "Text")
-            return;
-        var p = e.GetPosition(ink);
-        var m = Hit(p);
-        if (m?.Text == null)
-            m = null;
-        // Mouse and pen taps on an existing note are handled by the drag gesture.
-        if (m != null && e.PointerDeviceType != PointerDeviceType.Touch)
-            return;
-        var at = new Sample(
-            (float)Math.Clamp(p.X / Frame.Width, 0, .93),
-            (float)Math.Clamp(p.Y / Frame.Height, 0, .97)
-        );
-        workspace.Host.Run(_ => EditText(m, at));
-        e.Handled = true;
-    }
-
-    internal Task AddText() => EditText(null, new Sample(.33f, .33f));
-
-    private async Task EditText(Mark? original, Sample at)
-    {
-        var box = new TextBox
-        {
-            Header = "Text",
-            AcceptsReturn = true,
-            TextWrapping = TextWrapping.Wrap,
-            MinWidth = 260,
-            Text = original?.Text ?? "",
-            MaxHeight = 300,
-        };
-        var width = new NumberBox
-        {
-            Header = "Width (% of page)",
-            Minimum = 6,
-            Maximum = 100,
-            Value = (original?.TextWidth ?? .32) * 100,
-        };
-        var panel = MainWindow.Column(
-            box,
-            width,
-            MainWindow.Label(
-                "Enter saves. Shift+Enter adds a line. Clear the text to delete the note."
-            )
-        );
-        if (
-            !await workspace.Host.Dialog(
-                original == null ? "Add text note" : "Edit text note",
-                panel,
-                "Save",
-                noteEditor: box
-            )
-        )
-            return;
-        if (string.IsNullOrWhiteSpace(box.Text))
-        {
-            if (original != null)
-                Commit([new(Number, original, null)]);
-            return;
-        }
-        var size = (float)(double.IsFinite(width.Value) ? width.Value / 100 : .32);
-        var p = original?.Points[0] ?? at;
-        var next = new Mark(
-            original?.Id ?? Mark.NewId(),
-            original?.Color ?? workspace.Color,
-            1,
-            [p with { X = Math.Min(p.X, 1 - size) }],
-            box.Text,
-            size
-        );
-        Commit([new(Number, original, next)]);
     }
 }
