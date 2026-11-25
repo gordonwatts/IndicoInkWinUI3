@@ -1,0 +1,155 @@
+using System;
+using System.Runtime.InteropServices;
+using System.Threading;
+
+// Exercise the real pointer pipeline. Only click when Windows confirms the
+// screen point belongs to our isolated test window. Restore the cursor afterward.
+public static class SmokePointer
+{
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Point
+    {
+        public int X,
+            Y;
+    }
+
+    [DllImport("user32")]
+    static extern IntPtr WindowFromPoint(Point point);
+
+    [DllImport("user32")]
+    static extern IntPtr GetAncestor(IntPtr h, uint flags);
+
+    [DllImport("user32")]
+    static extern bool GetCursorPos(out Point p);
+
+    [DllImport("user32")]
+    static extern bool SetCursorPos(int x, int y);
+
+    [DllImport("user32")]
+    static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
+
+    [DllImport("user32")]
+    static extern bool SetWindowPos(
+        IntPtr h,
+        IntPtr after,
+        int x,
+        int y,
+        int w,
+        int height,
+        uint flags
+    );
+
+    [DllImport("user32")]
+    public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+
+    [DllImport("user32")]
+    static extern bool PostMessage(IntPtr h, uint msg, IntPtr w, IntPtr l);
+
+    [DllImport("user32")]
+    static extern IntPtr GetDlgItem(IntPtr h, int id);
+
+    delegate bool EnumProc(IntPtr hwnd, IntPtr l);
+
+    [DllImport("user32")]
+    static extern bool EnumWindows(EnumProc f, IntPtr l);
+
+    [DllImport("user32")]
+    static extern bool EnumChildWindows(IntPtr root, EnumProc f, IntPtr l);
+
+    [DllImport("user32")]
+    static extern int GetWindowThreadProcessId(IntPtr h, out int pid);
+
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    static extern int GetClassName(IntPtr h, System.Text.StringBuilder s, int len);
+
+    [DllImport("user32")]
+    static extern int GetDlgCtrlID(IntPtr h);
+
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessage(IntPtr h, uint m, IntPtr w, string text);
+
+    static string Class(IntPtr h)
+    {
+        var s = new System.Text.StringBuilder(128);
+        GetClassName(h, s, 128);
+        return s.ToString();
+    }
+
+    public static bool SaveDialog(int process, string path)
+    {
+        IntPtr edit = IntPtr.Zero,
+            dialog = IntPtr.Zero;
+        EnumWindows(
+            (h, l) =>
+            {
+                int pid;
+                GetWindowThreadProcessId(h, out pid);
+                if (pid != process || Class(h) != "#32770")
+                    return true;
+                EnumChildWindows(
+                    h,
+                    (child, unused) =>
+                    {
+                        if (Class(child) == "Edit" && GetDlgCtrlID(child) == 1001)
+                        {
+                            edit = child;
+                            dialog = h;
+                            return false;
+                        }
+                        return true;
+                    },
+                    IntPtr.Zero
+                );
+                return edit == IntPtr.Zero;
+            },
+            IntPtr.Zero
+        );
+        if (edit == IntPtr.Zero)
+            return false;
+        SendMessage(edit, 12, IntPtr.Zero, path);
+        PostMessage(dialog, 0x111, new IntPtr(1), GetDlgItem(dialog, 1));
+        return true;
+    }
+
+    public static void Stroke(IntPtr root, int x, int y)
+    {
+        GetCursorPos(out var old);
+        bool pressed = false;
+        try
+        {
+            SetWindowPos(root, new IntPtr(-1), 0, 0, 0, 0, 0x53);
+            Thread.Sleep(250);
+            for (int i = 0; i <= 6; i++)
+            {
+                var p = new Point { X = x + i * 5, Y = y + i * 3 };
+                var hit = GetAncestor(WindowFromPoint(p), 2);
+                if (hit != root)
+                    throw new InvalidOperationException(
+                        "Test page is covered at "
+                            + p.X
+                            + ","
+                            + p.Y
+                            + "; hit "
+                            + hit
+                            + " expected "
+                            + root
+                    );
+                if (!SetCursorPos(p.X, p.Y))
+                    throw new InvalidOperationException("This desktop cannot move a test pointer.");
+                if (i == 0)
+                {
+                    mouse_event(2, 0, 0, 0, UIntPtr.Zero);
+                    pressed = true;
+                }
+                Thread.Sleep(50);
+            }
+        }
+        finally
+        {
+            if (pressed)
+                mouse_event(4, 0, 0, 0, UIntPtr.Zero);
+            SetWindowPos(root, new IntPtr(-2), 0, 0, 0, 0, 0x13);
+            SetCursorPos(old.X, old.Y);
+        }
+    }
+}

@@ -16,8 +16,17 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 - [x] Optional, read-only import of Electron conferences, bookmarks, deck choices, current page, editable annotations and cached PDFs. Repeat imports preserve edits and deletions. Imported notes start with native undo history.
 - [x] Core regression checks for event mapping, persistence, refresh, history, deletion, redirected credentials, migration and webpage extraction.
 
+- [x] Verify an updated PDF before switching cached versions. Replacement of annotated content requires an explicit decision. A failed fetch leaves the working copy available.
+- [x] Exercise the library, editable text, undo/redo, offline restart, second notebook page, reference slide and combined Markdown export through the running WinUI application.
+- [x] Verify native PDF rasterization and vector compositing. Verify conversion using installed desktop PowerPoint and a generated one-slide presentation.
+- [x] Run real public Indico imports. The DIRAC meeting returned 5 talks. ACAT 2025 returned 244 agenda entries and 718 material associations, including shared materials.
+- [x] Verify Windows Credential Manager with a temporary credential and confirm it can be deleted.
+- [x] Build a self-contained portable release and an unsigned MSIX development package. Unpack the package, compare its executable, libraries and WinUI resources with the portable build, and pass the restart and both export checks using the unpacked executable. Benchmark both applications with fresh libraries. See the measurements in README.md.
+
 ## Remaining acceptance work
 
-- [ ] End-to-end release checks for real mouse/pen/touch, slide zoom, save dialog, notebook entry and external services.
-- [ ] Explicit user choice for changed content at the same slide URL.
-- [ ] Validate the portable release and MSIX. Compare native and Electron process-tree memory and first-window time.
+- [ ] On a pen-enabled Windows device, verify physical pressure response, inverted/barrel erasing, drag-to-edit, two-finger zoom and touch momentum. The optional mouse test stopped before input because another window covered the target on this desktop. Native ink compositing and keyboard-accessible note editing passed.
+- [ ] Compare long-deck navigation speed, peak memory and pen latency on representative conference hardware. The reproducible measurement so far covers idle library memory.
+- [ ] Exercise a private Indico event, a live Google Slides download and a real configured Responses endpoint. Redirect isolation, native key storage and the webpage extraction contract were tested with temporary or simulated credentials.
+- [ ] Validate migration against a copy of a long-lived production library. The automated migration fixture covered legacy stroke payloads, notebook text, bookmarks, cache and repeat import behavior.
+- [ ] Test signed installation, upgrade and uninstall on a clean Windows machine with a distribution signing identity.
