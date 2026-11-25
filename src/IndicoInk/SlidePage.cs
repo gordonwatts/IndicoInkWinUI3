@@ -516,14 +516,15 @@ internal sealed class SlidePage
             box,
             width,
             MainWindow.Label(
-                "Drag the note to move it. Drag its right edge to resize. Clear the text to delete it."
+                "Enter saves. Shift+Enter adds a line. Clear the text to delete the note."
             )
         );
         if (
             !await workspace.Host.Dialog(
                 original == null ? "Add text note" : "Edit text note",
                 panel,
-                "Save"
+                "Save",
+                noteEditor: box
             )
         )
             return;

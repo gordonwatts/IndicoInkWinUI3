@@ -43,10 +43,10 @@ ET
 endstream
 endobj
 5 0 obj
-<< /Type /Page /Parent 8 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >>  >> /Contents 2 0 R >>
+<< /Type /Page /Parent 8 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >>  >> /Contents 2 0 R /Annots [10 0 R] >>
 endobj
 6 0 obj
-<< /Type /Page /Parent 8 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >>  >> /Contents 3 0 R >>
+<< /Type /Page /Parent 8 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >>  >> /Contents 3 0 R /CropBox [36 36 576 756] /Rotate 90 /Annots [11 0 R] >>
 endobj
 7 0 obj
 << /Type /Page /Parent 8 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >>  >> /Contents 4 0 R >>
@@ -57,20 +57,28 @@ endobj
 9 0 obj
 << /Type /Catalog /Pages 8 0 R >>
 endobj
+10 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 688 155 706] /Border [0 0 0] /A << /S /URI /URI (https://indico.example/event/1) >> >>
+endobj
+11 0 obj
+<< /Type /Annot /Subtype /Link /Rect [70 688 155 706] /Border [0 0 0] /A << /S /URI /URI (http://example.org/help) >> >>
+endobj
 xref
-0 10
+0 12
 0000000000 65535 f 
 0000000030 00000 n 
 0000000100 00000 n 
-0000000244 00000 n 
-0000000388 00000 n 
-0000000532 00000 n 
-0000000659 00000 n 
-0000000786 00000 n 
-0000000913 00000 n 
-0000000984 00000 n 
+0000000254 00000 n 
+0000000408 00000 n 
+0000000562 00000 n 
+0000000706 00000 n 
+0000000886 00000 n 
+0000001013 00000 n 
+0000001084 00000 n 
+0000001133 00000 n 
+0000001277 00000 n 
 trailer
-<< /Size 10 /Root 9 0 R >>
+<< /Size 12 /Root 9 0 R >>
 startxref
-1033
+1414
 %%EOF

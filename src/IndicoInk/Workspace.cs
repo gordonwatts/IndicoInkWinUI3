@@ -47,7 +47,7 @@ internal sealed partial class Workspace : IDisposable
         SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Hidden,
         Width = 66,
     };
-    private readonly CheckBox onlyMarked = new() { Content = "Show only annotated slides" };
+    private readonly CheckBox onlyMarked = new() { Content = "List only annotated pages" };
     private readonly TextBlock zoomLabel = Label("100%", 12);
     private Button undo = null!, redo = null!;
     private Action<int>? followReference;
@@ -58,11 +58,15 @@ internal sealed partial class Workspace : IDisposable
         SelectedIndex = 0,
     };
     private readonly HashSet<int> annotated;
-    private readonly ComboBox marked = new()
+    private readonly ListView pageList = new()
     {
-        PlaceholderText = "Annotated pages",
-        MinWidth = 135,
+        IsItemClickEnabled = true, SelectionMode = ListViewSelectionMode.None, MaxHeight = 220, MinWidth = 180,
     };
+    private readonly Flyout pageMenu = new();
+    private sealed record PageChoice(int Number, bool Annotated)
+    {
+        public override string ToString() => Annotated ? $"{Number}  ·  Annotated" : Number.ToString();
+    }
     private readonly DispatcherTimer update = new() { Interval = TimeSpan.FromMilliseconds(65) };
     private bool rendering,
         dirty,
@@ -155,14 +159,13 @@ internal sealed partial class Workspace : IDisposable
         };
         Host.PreferencesChanged += syncPen;
         Marked();
-        marked.SelectionChanged += (_, _) =>
+        pageList.ItemClick += (_, e) =>
         {
-            if (marked.SelectedItem is int page)
-            {
-                Go(page);
-                marked.SelectedIndex = -1;
-            }
+            var choice = (PageChoice)e.ClickedItem;
+            pageMenu.Hide();
+            Go(choice.Number);
         };
+        pageMenu.Opening += (_, _) => ListPages();
         jump.ValueChanged += (_, e) =>
         {
             if (!positionUpdate && double.IsFinite(e.NewValue))
@@ -203,23 +206,26 @@ internal sealed partial class Workspace : IDisposable
 
         var navigate = new Button { Content = "Pages" };
         var navigation = Column(Tools(IconButton(Symbol.Home, "First page", () => Go(1)),
-            jump, count), Named(marked, "Annotated pages"));
+            jump, count));
         if (!Book.IsNotebook)
         {
-            onlyMarked.Click += (_, _) => ApplyBuilds();
-            navigation.Children.Add(onlyMarked);
+
             allPages.Visibility = Visibility.Collapsed;
             allPages.Click += (_, _) => ApplyBuilds();
             navigation.Children.Add(allPages);
         }
-        navigate.Flyout = new Flyout { Content = navigation };
+        onlyMarked.Click += (_, _) => ListPages();
+        navigation.Children.Add(onlyMarked);
+        navigation.Children.Add(Named(pageList, "Page navigator"));
+        pageMenu.Content = navigation;
+        navigate.Flyout = pageMenu;
         undo = IconButton(Symbol.Undo, "Undo", () => History(false));
         redo = IconButton(Symbol.Redo, "Redo", () => History(true));
         UpdateHistory();
         var pens = Row(Named(tool, "Annotation tool"), Named(colors, "Pen color"), Named(width, "Pen thickness"));
         var edits = Row(IconButton(Symbol.Font, referenceStart.HasValue ? "Add reference text" : "Add text", () => Host.Run(_ => pages[current - 1].AddText())), undo, redo);
-        var paging = Row(IconButton(Symbol.Back, referenceStart == null ? "Previous page" : "Previous reference slide", () => Go(current - 1)), navigate,
-            IconButton(Symbol.Forward, referenceStart == null ? "Next page" : "Next reference slide", () => Go(current + 1)));
+        var paging = Row(IconButton(Symbol.Back, referenceStart == null ? "Previous page" : "Previous reference slide", () => Step(-1)), navigate,
+            IconButton(Symbol.Forward, referenceStart == null ? "Next page" : "Next reference slide", () => Step(1)));
         var zoom = Row(IconButton(Symbol.ZoomOut, "Zoom out", () => Zoom(scroll.ZoomFactor / 1.25f)),
             Named(zoomLabel, "Zoom level"), IconButton(Symbol.ZoomIn, "Zoom in", () => Zoom(scroll.ZoomFactor * 1.25f)),
             Btn("Fit", () => Zoom(1)));
@@ -318,8 +324,8 @@ internal sealed partial class Workspace : IDisposable
         Key(VirtualKey.T, VirtualKeyModifiers.Control, () => tool.SelectedItem = "Text");
         Key(VirtualKey.P, VirtualKeyModifiers.Control, () => tool.SelectedItem = "Pen");
         Key(VirtualKey.E, VirtualKeyModifiers.Control, () => tool.SelectedItem = "Eraser");
-        Key(VirtualKey.PageDown, 0, () => Go(current + 1));
-        Key(VirtualKey.PageUp, 0, () => Go(current - 1));
+        Key(VirtualKey.PageDown, 0, () => Step(1));
+        Key(VirtualKey.PageUp, 0, () => Step(-1));
     }
 
     private Action? updatePageLabel;
@@ -513,22 +519,28 @@ internal sealed partial class Workspace : IDisposable
             AddBlankPage();
             Save();
         }
-        if (onlyMarked.IsChecked == true)
-            ApplyBuilds();
         if (Book.IsNotebook && reference > 0 && Host.Db.Reference(Id, page) == null)
             Host.Db.Reference(Id, page, reference);
     }
 
+    private void ListPages() => pageList.ItemsSource = pages
+        .Where(p => p.Frame.Visibility == Visibility.Visible && (onlyMarked.IsChecked != true || annotated.Contains(p.Number)))
+        .Select(p => new PageChoice(p.Number, annotated.Contains(p.Number))).ToList();
+
+    private void Step(int direction)
+    {
+        if (onlyMarked.IsChecked != true) { Go(current + direction); return; }
+        var next = direction > 0
+            ? annotated.Where(n => n > current).DefaultIfEmpty(current).Min()
+            : annotated.Where(n => n < current).DefaultIfEmpty(current).Max();
+        Go(next);
+    }
+
     private void Marked()
     {
-        marked.ItemsSource = annotated.Order().ToList();
-        marked.IsEnabled = annotated.Count > 0;
         onlyMarked.IsEnabled = annotated.Count > 0;
-        if (annotated.Count == 0 && onlyMarked.IsChecked == true)
-        {
-            onlyMarked.IsChecked = false;
-            ApplyBuilds();
-        }
+        if (annotated.Count == 0) onlyMarked.IsChecked = false;
+        if (pageMenu.IsOpen) ListPages();
     }
 
     private void UpdateHistory()

@@ -258,7 +258,8 @@ public sealed partial class MainWindow : Window
         string heading,
         object content,
         string accept,
-        string dismiss = "Cancel"
+        string dismiss = "Cancel",
+        TextBox? noteEditor = null
     )
     {
         await dialogs.WaitAsync();
@@ -273,7 +274,23 @@ public sealed partial class MainWindow : Window
                 CloseButtonText = dismiss,
                 DefaultButton = ContentDialogButton.Close,
             };
-            return await d.ShowAsync() == ContentDialogResult.Primary;
+            bool submitted = false;
+            if (noteEditor != null)
+            {
+                d.Opened += (_, _) =>
+                {
+                    noteEditor.Focus(FocusState.Programmatic);
+                    noteEditor.SelectionStart = noteEditor.Text.Length;
+                };
+                noteEditor.PreviewKeyDown += (_, e) =>
+                {
+                    var shift = Microsoft.UI.Input.InputKeyboardSource.GetKeyStateForCurrentThread(VirtualKey.Shift);
+                    if (e.Key != VirtualKey.Enter || shift.HasFlag(Windows.UI.Core.CoreVirtualKeyStates.Down)) return;
+                    e.Handled = submitted = true;
+                    d.Hide();
+                };
+            }
+            return await d.ShowAsync() == ContentDialogResult.Primary || submitted;
         }
         finally
         {

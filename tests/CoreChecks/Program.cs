@@ -54,9 +54,19 @@ if (args is ["--seed", var folder, var pdf])
     var meeting = new Conference(
         "https://indico.example/event/1",
         "Native test conference",
-        "November 24, 2026",
+        "November 24–25, 2026",
         "America/Los_Angeles",
-        [session]
+        [
+            session,
+            session with { Id = "2", Title = "Calibration across detector systems", Session = "Instrumentation",
+                Room = "Hall B", Speaker = "M. Laurent", Materials = [] },
+            session with { Id = "3", Title = "Open data for the next run", Session = "Open science",
+                Room = "Hall C", Speaker = "S. Chen", Materials = [] },
+            session with { Id = "4", Title = "Tracking performance discussion", Speaker = "J. Evans",
+                Start = "2026-11-24 11:00", End = "2026-11-24 11:30", Materials = [] },
+            session with { Id = "5", Title = "Next-day roundtable", Start = "2026-11-25 09:00",
+                End = "2026-11-25 10:00", Speaker = "R. Singh", Materials = [] }
+        ]
     );
     store.Save(meeting);
     store.Setting("saveDirectory", folder);

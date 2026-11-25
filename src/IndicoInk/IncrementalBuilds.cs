@@ -20,10 +20,11 @@ internal sealed partial class Workspace
     {
         foreach (var p in pages)
             p.Frame.Visibility =
-                (onlyMarked.IsChecked == true || builds.Contains(p.Number) && allPages.IsChecked != true)
+                builds.Contains(p.Number) && allPages.IsChecked != true
                 && !annotated.Contains(p.Number)
                     ? Visibility.Collapsed
                     : Visibility.Visible;
+        if (pageMenu.IsOpen) ListPages();
         Queue();
     }
 

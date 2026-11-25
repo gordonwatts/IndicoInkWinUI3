@@ -19,7 +19,7 @@ Paste a conference URL in **Library**. You can also pass the URL on the command 
 
 Select a talk title to open its preferred slide deck, its other materials, or its notebook. The star bookmarks the talk. The pen beside a talk opens its notebook directly. The talk’s **… → Materials and details** menu lets you choose a default deck. **Event actions** includes refresh, offline downloads and event export. Bookmarks, Annotated and Search each take you to the matching day and talk. Press **Ctrl+F** to search the conference.
 
-Click the color swatch to choose a pen color. Use **Text** to place a note, then drag the note to move it or its right edge to resize. Click a PDF link for browser, copy and other available actions. The chain icon lists the links on the current slide. Click the slide number to jump to a page or filter to annotated slides. **F11** toggles full screen.
+Click the color swatch to choose a pen color. Use **Text** to place a note, then drag the note to move it or its right edge to resize. Click a PDF link for browser, copy and other available actions. The chain icon lists the links on the current slide. Click the slide number to jump to a page or list only annotated pages. **F11** toggles full screen.
 
 **Notebook** keeps a fresh page after the last page you write on. Scroll down or use the next-page arrow to continue. When a reference deck is available, the notebook and reference slide can both be annotated. The panes stack in portrait and sit side by side in landscape. Drag the divider or focus it and use the arrow keys to resize. **Export talk** and **Export event notes** write Markdown with embedded images of the annotated pages.
 

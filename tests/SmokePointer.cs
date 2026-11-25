@@ -40,6 +40,16 @@ public static class SmokePointer
     );
 
     [DllImport("user32")]
+    public static extern bool PrintWindow(IntPtr window, IntPtr device, uint flags);
+
+    public static void Resize(IntPtr window, int width, int height)
+    {
+        // Resize this test window in place without activating it or changing z-order.
+        if (!SetWindowPos(window, IntPtr.Zero, 0, 0, width, height, 0x16))
+            throw new InvalidOperationException("Could not resize the test window.");
+    }
+
+    [DllImport("user32")]
     public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 
     [DllImport("user32")]
@@ -111,7 +121,10 @@ public static class SmokePointer
         return true;
     }
 
-    public static void Stroke(IntPtr root, int x, int y)
+    public static void Click(IntPtr root, int x, int y) => Gesture(root, x, y, 0);
+    public static void Stroke(IntPtr root, int x, int y) => Gesture(root, x, y, 6);
+
+    private static void Gesture(IntPtr root, int x, int y, int steps)
     {
         GetCursorPos(out var old);
         bool pressed = false;
@@ -119,7 +132,7 @@ public static class SmokePointer
         {
             SetWindowPos(root, new IntPtr(-1), 0, 0, 0, 0, 0x53);
             Thread.Sleep(250);
-            for (int i = 0; i <= 6; i++)
+            for (int i = 0; i <= steps; i++)
             {
                 var p = new Point { X = x + i * 5, Y = y + i * 3 };
                 var hit = GetAncestor(WindowFromPoint(p), 2);
