@@ -9,11 +9,24 @@ namespace IndicoInk;
 public sealed partial class MainWindow
 {
     private double agendaOffset;
+    private bool localTime;
+    private string agendaFilter="All";
+    private Talk DisplayTime(Talk source,string zoneId)
+    {
+        if(!localTime || !TimeZoneInfo.TryFindSystemTimeZoneById(zoneId,out var zone))return source;
+        string Convert(string value)
+        {
+            if(!DateTime.TryParse(value,System.Globalization.CultureInfo.InvariantCulture,out var time) || zone.IsInvalidTime(time))return value;
+            return TimeZoneInfo.ConvertTime(DateTime.SpecifyKind(time,DateTimeKind.Unspecified),zone,TimeZoneInfo.Local).ToString("yyyy-MM-dd HH:mm:ss");
+        }
+        return source with{Start=Convert(source.Start),End=Convert(source.End)};
+    }
     private FrameworkElement AgendaPage(string name)
     {
         var ev=conference!;
         var bookmarks=Db.Bookmarks(ev.Url);var counts=Db.Counts(ev.Url);
-        var days=ev.Talks.Select(t=>t.Day).Distinct().Order().ToList();
+        var displayTalks=ev.Talks.Select(t=>DisplayTime(t,ev.Zone)).ToList();
+        var days=displayTalks.Select(t=>t.Day).Distinct().Order().ToList();
         if(!days.Contains(day)) day=days.FirstOrDefault()??"";
         title.Text=name=="Agenda"?ev.Title:name+" · "+ev.Title;
         var search=new TextBox{PlaceholderText="Title, speaker, session, contribution ID or keyword",Text=query,MinWidth=225};
@@ -21,11 +34,15 @@ public sealed partial class MainWindow
         var results=new ContentControl{HorizontalContentAlignment=HorizontalAlignment.Stretch,VerticalContentAlignment=VerticalAlignment.Stretch};
         void Populate()
         {
-            IEnumerable<Talk> matches=ev.Talks;
+            IEnumerable<Talk> matches=displayTalks;
             if(name=="Bookmarks") matches=matches.Where(t=>bookmarks.Contains(t.Id));
             if(name=="Annotated") matches=matches.Where(t=>counts.ContainsKey(t.Id));
             if(name=="Search") matches=matches.Where(t=>string.Join(" ",t.Title,t.Speaker,t.Session,t.Id,t.Room,t.Keywords).Contains(query,StringComparison.CurrentCultureIgnoreCase));
-            if(name=="Agenda") matches=matches.Where(t=>t.Day==day);
+            if(name=="Agenda")
+            {
+                matches=matches.Where(t=>t.Day==day);
+                matches=agendaFilter switch {"Bookmarked"=>matches.Where(t=>bookmarks.Contains(t.Id)),"Annotated"=>matches.Where(t=>counts.ContainsKey(t.Id)),"Slides available"=>matches.Where(t=>t.Materials.Any(m=>m.IsSlide)),_=>matches};
+            }
             var entries=matches.ToList();
             if(entries.Count==0){results.Content=Label("No matching talks.");return;}
             string Summary(Talk t)=>string.Join("  ·  ",new[]{t.Time,t.Speaker,t.Room,
@@ -34,7 +51,7 @@ public sealed partial class MainWindow
                 bookmarks.Contains(t.Id)?"★ Bookmarked":"",t.Archived?"Removed upstream":""}.Where(s=>s.Length>0));
             Button Card(Talk t)
             {
-                var card=Btn(t.Title,()=>Details(t));
+                var card=Btn(t.Title,()=>Details(t));Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(card,t.Title);
                 var heading=Label(t.Title,16);heading.FontWeight=Microsoft.UI.Text.FontWeights.SemiBold;
                 card.Content=Column(heading,Label(Summary(t),12));
                 card.HorizontalContentAlignment=HorizontalAlignment.Left;card.HorizontalAlignment=HorizontalAlignment.Stretch;
@@ -87,7 +104,11 @@ public sealed partial class MainWindow
         var top=Column();
         if(name=="Agenda")
         {
-            top.Children.Add(Label(ev.Dates+"   ·   "+ev.Zone));
+            var zone=new ComboBox{ItemsSource=new[]{"Event time","Local time"},SelectedIndex=localTime?1:0};
+            zone.SelectionChanged+=(_,_)=>{localTime=zone.SelectedIndex==1;Show("Agenda");};
+            var filter=new ComboBox{ItemsSource=new[]{"All","Bookmarked","Annotated","Slides available"},SelectedItem=agendaFilter};
+            filter.SelectionChanged+=(_,_)=>{agendaFilter=filter.SelectedItem as string??"All";Populate();};
+            top.Children.Add(Tools(Label(ev.Dates+"   ·   "+(localTime?TimeZoneInfo.Local.DisplayName:ev.Zone)),zone,filter));
             dates.SelectionChanged+=(_,_)=>{day=dates.SelectedItem as string??"";agendaOffset=0;Populate();};
             top.Children.Add(Tools(Btn("‹",()=>dates.SelectedIndex=Math.Max(0,dates.SelectedIndex-1)),dates,Btn("›",()=>dates.SelectedIndex=Math.Min(days.Count-1,dates.SelectedIndex+1)),
                 Btn("Refresh",()=>Run(ct=>LoadAddress(ev.Url,true,ct))),Btn("Download talks",()=>Run(Bulk)),Btn("Export notes",()=>Run(ct=>Export(null,ct))),Btn("Event URL",()=>Run(_=>Launch(ev.Url))),Btn("Copy URL",()=>Copy(ev.Url))));
@@ -159,6 +180,16 @@ public sealed partial class MainWindow
     private FrameworkElement SettingsPage()
     {
         var p=Column(Label("Local data",20),Label(Db.Folder),Btn("Open data folder",()=>Run(async _=>{await Launcher.LaunchFolderPathAsync(Db.Folder);})));
+        p.Children.Add(Btn("Import from Electron",()=>Run(async ct=>{
+            var picker=new Windows.Storage.Pickers.FileOpenPicker();
+            picker.FileTypeFilter.Add(".sqlite3");picker.FileTypeFilter.Add(".db");
+            WinRT.Interop.InitializeWithWindow.Initialize(picker,(nint)Hwnd);
+            var file=await picker.PickSingleFileAsync();if(file==null)return;
+            Report("Importing conferences and cached decks…");
+            // Use a dedicated connection for background work while the UI remains responsive.
+            var result=await Task.Run(()=>{using var copy=new Library(Db.Folder);return copy.ImportElectron(file.Path,ct);},ct);
+            Show("Library");Report($"Imported {result.Events} conferences, {result.Marks} annotations and {result.Files} cached decks.");
+        })));
         var logging=new ToggleSwitch{Header="Record diagnostic errors",IsOn=Prefs.Logging};logging.Toggled+=(_,_)=>{Prefs=Prefs with{Logging=logging.IsOn};SavePrefs();};p.Children.Add(logging);
         p.Children.Add(Label("Pen palette",20));
         var colors=new TextBox{Header="Six hexadecimal colors, comma-separated",Text=string.Join(", ",Prefs.Colors),MaxWidth=530,HorizontalAlignment=HorizontalAlignment.Left};
@@ -193,4 +224,6 @@ public sealed partial class MainWindow
         return Scroll(p);
     }
 }
+
+
 

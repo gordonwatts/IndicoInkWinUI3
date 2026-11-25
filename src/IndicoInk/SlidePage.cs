@@ -31,7 +31,7 @@ internal sealed class SlidePage
     private bool resizing;
     private Point dragOrigin;
     private Mark? dragged;
-    internal SlidePage(Workspace w,int n,double ratio){workspace=w;Number=n;this.ratio=ratio;}
+    internal SlidePage(Workspace w,int n,double ratio){workspace=w;Number=n;this.ratio=ratio;Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Frame,"Slide "+n);Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(Frame,"SlidePage"+n);}
     internal void Size(double width)
     {
         if(Math.Abs(Frame.Width-width)<.5)return;
@@ -43,10 +43,10 @@ internal sealed class SlidePage
         if(ink==null)
         {
             image=new Image{Stretch=Stretch.Fill,IsHitTestVisible=false};Frame.Children.Add(image);
-            ink=new Canvas{Background=new SolidColorBrush(Colors.Transparent)};
+            ink=new Canvas{Background=new SolidColorBrush(Colors.Transparent)};Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(ink,"InkPage"+Number);Microsoft.UI.Xaml.Automation.AutomationProperties.SetAccessibilityView(ink,Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Content);
             Frame.Children.Add(ink);ink.PointerPressed+=Pressed;ink.PointerMoved+=Moved;
             ink.PointerReleased+=Released;ink.PointerCaptureLost+=Lost;ink.PointerCanceled+=Lost;
-            ink.Tapped+=Tapped;Reload();
+            ink.Tapped+=Tapped;ink.RightTapped+=RightTap;Reload();
         }
         if(pdf==null || loadedWidth==width)return;
         var target=image;using var stream=await Slides.Render(pdf,Number,width);
@@ -58,7 +58,7 @@ internal sealed class SlidePage
     {
         if(ink==null || pointer!=null)return;
         ink.PointerPressed-=Pressed;ink.PointerMoved-=Moved;ink.PointerReleased-=Released;
-        ink.PointerCaptureLost-=Lost;ink.PointerCanceled-=Lost;ink.Tapped-=Tapped;
+        ink.PointerCaptureLost-=Lost;ink.PointerCanceled-=Lost;ink.Tapped-=Tapped;ink.RightTapped-=RightTap;
         Frame.Children.Clear();image=null;ink=null;marks=[];loadedWidth=0;
     }
     private static SolidColorBrush Brush(string hex)
@@ -169,15 +169,22 @@ internal sealed class SlidePage
         }
         Reload();
     }
+    private void RightTap(object sender,RightTappedRoutedEventArgs e)
+    {
+        if(ink!=null)e.Handled=workspace.PageLinks(ink,Number,e.GetPosition(ink));
+    }
     private void Tapped(object sender,TappedRoutedEventArgs e)
     {
-        if(ink==null||workspace.Tool!="Text"||pointer!=null)return;
+        if(ink==null||pointer!=null)return;
+        if(workspace.Tool=="Pan"){e.Handled=workspace.PageLinks(ink,Number,e.GetPosition(ink));return;}
+        if(workspace.Tool!="Text")return;
         var p=e.GetPosition(ink);var m=Hit(p);if(m?.Text==null)m=null;
         // Mouse and pen taps on an existing note are handled by the drag gesture.
         if(m!=null && e.PointerDeviceType!=PointerDeviceType.Touch)return;
         var at=new Sample((float)Math.Clamp(p.X/Frame.Width,0,.93),(float)Math.Clamp(p.Y/Frame.Height,0,.97));
         workspace.Host.Run(_=>EditText(m,at));e.Handled=true;
     }
+    internal Task AddText()=>EditText(null,new Sample(.33f,.33f));
     private async Task EditText(Mark? original,Sample at)
     {
         var box=new TextBox{Header="Text",AcceptsReturn=true,TextWrapping=TextWrapping.Wrap,MinWidth=260,Text=original?.Text??"",MaxHeight=300};
@@ -191,3 +198,5 @@ internal sealed class SlidePage
         Commit([new(Number,original,next)]);
     }
 }
+
+

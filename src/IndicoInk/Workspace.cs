@@ -11,7 +11,7 @@ using static IndicoInk.MainWindow;
 
 namespace IndicoInk;
 
-internal sealed class Workspace : IDisposable
+internal sealed partial class Workspace : IDisposable
 {
     internal readonly MainWindow Host;
     internal readonly Book Book;
@@ -47,7 +47,7 @@ internal sealed class Workspace : IDisposable
         if(path!=null) pdf=await Slides.Open(path);
         int n=pdf==null?Math.Max(1,saved.Pages):(int)pdf.PageCount;
         for(int i=1;i<=n;i++) Append(i);
-        scroll.Content=roll;count.Text="/ "+n;jump.Maximum=n;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroll,"SlideRoll");scroll.Content=roll;count.Text="/ "+n;jump.Maximum=n;
         var colors=new ComboBox{ItemsSource=Host.Prefs.Colors,SelectedIndex=Host.Prefs.ColorIndex};
         colors.SelectionChanged+=(_,_)=>{if(colors.SelectedIndex>=0){Host.Prefs=Host.Prefs with{ColorIndex=colors.SelectedIndex};Host.SavePrefs();}};
         var width=new NumberBox{Minimum=.5,Maximum=16,Value=Thickness,SmallChange=.5,Width=95,SpinButtonPlacementMode=NumberBoxSpinButtonPlacementMode.Compact};
@@ -61,7 +61,7 @@ internal sealed class Workspace : IDisposable
                 else if(Preferred() is Material m) Host.SwitchWorkspace(Talk,m);
             }),Btn("Copy talk URL",()=>Copy(Talk.Url)));
         var bar=Tools(Btn("Home",()=>Go(1)),Btn("‹",()=>Go(current-1)),jump,count,Btn("›",()=>Go(current+1)),marked,
-            tool,width,colors,Btn("Undo",()=>History(false)),Btn("Redo",()=>History(true)),
+            tool,width,colors,Btn("Add text",()=>Host.Run(_=>pages[current-1].AddText())),Btn("Undo",()=>History(false)),Btn("Redo",()=>History(true)),
             Btn("−",()=>Zoom(scroll.ZoomFactor/1.25f)),Btn("+",()=>Zoom(scroll.ZoomFactor*1.25f)),Btn("Fit",()=>Zoom(1)));
         var head=Column(nav,bar);
         FrameworkElement content=scroll;
@@ -70,7 +70,14 @@ internal sealed class Workspace : IDisposable
             head.Children.Add(Btn("Add note page",()=>{Append(pages.Count+1);jump.Maximum=pages.Count;count.Text="/ "+pages.Count;SizePages();Go(pages.Count);Save();}));
             content=await ReferencePane();
         }
-        else if(material!=null) head.Children.Add(Tools(Label(material.Title),Btn("Copy slide URL",()=>Copy(material.Url)),Btn("Page links",()=>LinkMenu())));
+                else if(material!=null)
+        {
+            allPages.Visibility=Visibility.Collapsed;
+            allPages.Click+=(_,_)=>ApplyBuilds();
+            var linkButton=new Button{Content="Page links"};
+            linkButton.Click+=(_,_)=>PageLinks(linkButton,current);
+            head.Children.Add(Tools(Label(material.Title),Btn("Copy slide URL",()=>Copy(material.Url)),linkButton,allPages));
+        }
         Root=Sections(head,content);
         scroll.SizeChanged+=(_,_)=>{SizePages();Queue();};
         scroll.ViewChanged+=(_,e)=>{Queue();if(!e.IsIntermediate && restored) Save();};
@@ -79,7 +86,7 @@ internal sealed class Workspace : IDisposable
             SizePages();Root.UpdateLayout();
             scroll.ChangeView(saved.Left,saved.Offset,saved.Zoom,true);
             if(saved.Offset==0 && saved.Page>1) Go(saved.Page);
-            restored=true;Queue();
+            restored=true;Queue();_=DetectBuilds();
         };
         void Key(VirtualKey k,VirtualKeyModifiers mods,Action action)
         {
@@ -138,7 +145,14 @@ internal sealed class Workspace : IDisposable
     private void Zoom(float z)=>scroll.ChangeView(null,null,Math.Clamp(z,1,4));
     internal void Go(int page)
     {
-        page=Math.Clamp(page,1,pages.Count);var y=pages.Take(page-1).Where(p=>p.Frame.Visibility==Visibility.Visible).Sum(p=>p.Frame.Height+roll.Spacing);
+        page=Math.Clamp(page,1,pages.Count);
+        if(pages[page-1].Frame.Visibility==Visibility.Collapsed)
+        {
+            int step=page<current?-1:1;
+            while(page>=1 && page<=pages.Count && pages[page-1].Frame.Visibility==Visibility.Collapsed)page+=step;
+            if(page<1||page>pages.Count)return;
+        }
+        var y=pages.Take(page-1).Where(p=>p.Frame.Visibility==Visibility.Visible).Sum(p=>p.Frame.Height+roll.Spacing);
         scroll.ChangeView(null,y*scroll.ZoomFactor,null,true);current=page;Queue();
     }
     private void History(bool redo)
@@ -177,24 +191,9 @@ internal sealed class Workspace : IDisposable
         drag.DragDelta+=(_,e)=>{double w=Math.Clamp(grid.ColumnDefinitions[0].ActualWidth+e.HorizontalChange,100,Math.Max(100,grid.ActualWidth-120));grid.ColumnDefinitions[0].Width=new GridLength(w);};
         grid.Children.Add(left);Grid.SetColumn(drag,1);grid.Children.Add(drag);Grid.SetColumn(scroll,2);grid.Children.Add(scroll);return grid;
     }
-    private void LinkMenu()
-    {
-        if(path==null)return;
-        Host.Run(async ct=>{
-            links??=UglyToad.PdfPig.PdfDocument.Open(path);
-            var page=links.GetPage(current);
-            var list=Column();
-            foreach(var link in page.GetHyperlinks().Where(l=>Links.Https(l.Uri)!=null))
-            {
-                var url=link.Uri;list.Children.Add(Label(string.IsNullOrWhiteSpace(link.Text)?url:link.Text));
-                list.Children.Add(Row(Btn("Open",()=>_=Launch(url)),Btn("Copy",()=>Copy(url))));
-            }
-            if(list.Children.Count==0)list.Children.Add(Label("No web links on this page."));
-            await Host.Dialog("Links on slide "+current,Scroll(list),"Done","Close");
-        });
-    }
     public void Dispose()
     {
         if(disposed)return;Save();disposed=true;update.Stop();foreach(var p in pages)p.Release();links?.Dispose();pdf=null;
     }
 }
+

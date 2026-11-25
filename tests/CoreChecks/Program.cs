@@ -2,6 +2,17 @@ using IndicoInk.Core;
 using System.Net;
 using System.Text;
 
+if(args is ["--seed",var folder,var pdf])
+{
+    using var store=new Library(folder);
+    var fixture=new Material("Conference slides","https://indico.example/files/slides.pdf","application/pdf");
+    var session=new Talk("1","Tracking workshop","A. Speaker","Computing","Hall A","2026-11-24 10:00","2026-11-24 11:00","https://indico.example/event/1/contributions/1/",[fixture]);
+    var meeting=new Conference("https://indico.example/event/1","Native test conference","November 24, 2026","America/Los_Angeles",[session]);
+    store.Save(meeting);
+    var target=store.CachePath(new(meeting.Url,session.Id,fixture.Url));
+    Directory.CreateDirectory(Path.GetDirectoryName(target)!);File.Copy(pdf,target,true);
+    return;
+}
 void Check(bool value,string message) { if(!value) throw new Exception(message); Console.WriteLine("PASS "+message); }
 var url=Links.Event("https://indico.example/event/271/timetable/?foo=bar")!;
 Check(url.AbsoluteUri=="https://indico.example/event/271","canonical event identity");
@@ -43,6 +54,7 @@ var network=new Network(s=>"indp_test",handler);
 using var bytes=new MemoryStream();
 await network.Read(new Uri(url,"file"),url,bytes,100,default);
 Check(handler.Count==2 && handler.Clean,"redirect never forwards credentials to another host");
+await PortChecks.Run(Check);
 Console.WriteLine("Core checks complete.");
 
 sealed class RedirectHandler : HttpMessageHandler
@@ -62,3 +74,5 @@ sealed class RedirectHandler : HttpMessageHandler
         return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new ByteArrayContent(Encoding.ASCII.GetBytes("%PDF-"))});
     }
 }
+
+

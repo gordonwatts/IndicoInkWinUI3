@@ -84,7 +84,7 @@ public sealed partial class MainWindow : Window
     internal static Button Btn(string s,Action action)
     {
         var b=new Button{Content=s,VerticalAlignment=VerticalAlignment.Center};
-        b.Click+=(_,_)=>action();return b;
+        b.Click+=(_,_)=>b.DispatcherQueue.TryEnqueue(()=>action());return b;
     }
     internal static StackPanel Row(params FrameworkElement[] items)
     {
@@ -132,11 +132,18 @@ public sealed partial class MainWindow : Window
     {
         if(Links.Https(value) is Uri u) await Launcher.LaunchUriAsync(u);
     }
-    internal async Task<string?> SavePath(string name,string extension)
+    private sealed class DialogOwner(nint handle) : System.Windows.Forms.IWin32Window
     {
-        var picker=new FileSavePicker{SuggestedFileName=string.Concat(name.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c)).TrimEnd('.')};
-        InitializeWithWindow.Initialize(picker,(nint)Hwnd);picker.FileTypeChoices.Add(extension.TrimStart('.').ToUpperInvariant(),[extension]);
-        return (await picker.PickSaveFileAsync())?.Path;
+        public nint Handle {get;}=handle;
+    }
+    internal Task<string?> SavePath(string name,string extension)
+    {
+        using var picker=new System.Windows.Forms.SaveFileDialog {
+            FileName=string.Concat(name.Select(c=>Path.GetInvalidFileNameChars().Contains(c)?'_':c)).TrimEnd('.'),
+            DefaultExt=extension.TrimStart('.'), AddExtension=true, OverwritePrompt=true, RestoreDirectory=true,
+            Filter=extension.TrimStart('.').ToUpperInvariant()+" files|*"+extension
+        };
+        return Task.FromResult(picker.ShowDialog(new DialogOwner((nint)Hwnd))==System.Windows.Forms.DialogResult.OK?picker.FileName:null);
     }
     private void Show(string name)
     {
@@ -145,7 +152,7 @@ public sealed partial class MainWindow : Window
         title.Visibility=Visibility.Visible;title.Text=name;Report("");
         changing=true;
         foreach(var (label,item) in destinations) item.IsEnabled=conference!=null || label is "Library" or "Settings";
-        nav.SelectedItem=destinations.GetValueOrDefault(name);changing=false;
+        nav.SelectedItem=destinations.GetValueOrDefault(name);changing=false;if(nav.DisplayMode!=NavigationViewDisplayMode.Expanded)nav.IsPaneOpen=false;
         body.Content=name switch {"Library"=>LibraryPage(),"Settings"=>SettingsPage(),_=>AgendaPage(name)};
     }
     private FrameworkElement LibraryPage()
@@ -212,4 +219,6 @@ public sealed partial class MainWindow : Window
         }
     }
 }
+
+
 

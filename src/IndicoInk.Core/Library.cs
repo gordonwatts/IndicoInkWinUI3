@@ -5,7 +5,7 @@ namespace IndicoInk.Core;
 
 // One connection belongs to one foreground application instance. Each completed gesture
 // and its undo record are committed together, independently of PDF rendering.
-public sealed class Library : IDisposable
+public sealed partial class Library : IDisposable
 {
     private readonly SqliteConnection db;
     public string Folder { get; }
@@ -25,6 +25,7 @@ public sealed class Library : IDisposable
             CREATE TABLE IF NOT EXISTS edits(seq INTEGER PRIMARY KEY, book INTEGER REFERENCES books ON DELETE CASCADE, data TEXT, undone INTEGER DEFAULT 0);
             CREATE INDEX IF NOT EXISTS edits_by_book ON edits(book,undone,seq);
             CREATE TABLE IF NOT EXISTS refs(book INTEGER REFERENCES books ON DELETE CASCADE, page INTEGER, slide INTEGER, PRIMARY KEY(book,page));
+            CREATE TABLE IF NOT EXISTS imports(event TEXT REFERENCES events ON DELETE CASCADE, marker TEXT, PRIMARY KEY(event, marker));
             CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, data TEXT);
             """);
     }
@@ -46,9 +47,12 @@ public sealed class Library : IDisposable
     }
     private void Atomic(Action action)
     {
-        using var tx = db.BeginTransaction();
+        var savepoint = "atomic_" + Guid.NewGuid().ToString("N");
+        Exec("SAVEPOINT " + savepoint);
+        try {
         action();
-        tx.Commit();
+        Exec("RELEASE " + savepoint);
+        } catch { Exec("ROLLBACK TO " + savepoint); Exec("RELEASE "+savepoint); throw; }
     }
     private static string Json<T>(T obj) => JsonSerializer.Serialize(obj);
     private static T Parse<T>(string value) => JsonSerializer.Deserialize<T>(value)!;
