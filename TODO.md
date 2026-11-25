@@ -43,5 +43,8 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 
 ## Text and export follow-up
 
-- [ ] Match the original inline text tool, including placement, editing, movement, resizing and deletion.
-- [ ] Verify suggested talk and conference export filenames in the Windows save dialog.
+- [x] Replace the modal Add text command with an inline Text tool, editing, move and resize grips, explicit deletion and keyboard support.
+- [x] Verify suggested talk and conference export filenames in the actual Windows dialogs, including Cancel and saving the defaults unchanged.
+- [x] Check that a multiline exported note remains legible on a dark slide and fits near the page edge.
+- [x] Verify that switching days and returning from a talk notebook both restore the reading position on the ACAT timetable.
+- [ ] Replay the final coordinate placement, resize, drag and editor keystrokes on an unobstructed desktop. The original packaged test passed. The running Windows test covers inline editing, full-page target bounds, persistence and export. See the gesture-level evidence and remaining original scenarios in [UX-AUDIT.md](UX-AUDIT.md).
