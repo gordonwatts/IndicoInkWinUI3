@@ -356,10 +356,11 @@ public sealed partial class MainWindow : Window
         public nint Handle { get; } = handle;
     }
 
-    internal Task<string?> SavePath(string name, string extension)
+    internal Task<string?> SavePath(string name, string extension, string? title = null)
     {
         using var picker = new System.Windows.Forms.SaveFileDialog
         {
+            Title = title ?? "",
             FileName = string.Concat(
                     name.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '_' : c)
                 )

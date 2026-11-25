@@ -18,8 +18,8 @@ public sealed partial class MainWindow
             Report("There are no annotated slides or note pages to export.");
             return;
         }
-        var name = only?.Title ?? ev.Title;
-        var path = await SavePath(name + ".md", ".md");
+        var name = ExportName.Markdown(ev.Title, ev.Dates, only?.Title);
+        var path = await SavePath(name, ".md", "Export notes for " + ev.Title);
         if (path == null)
             return;
         await WriteMarkdown(ev, only, path, ct);

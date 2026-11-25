@@ -40,3 +40,8 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 - [x] From a PDF hotspot on the portable build, open the saved conference in IndicoInk and separately open a link in the default browser. A loopback HTTP listener received the browser request.
 - [ ] Repeat PDF link copying on a regular interactive desktop. The automated desktop refused clipboard access during a repeat test.
 - [x] Record the source comparison and acceptance evidence in [UX-AUDIT.md](UX-AUDIT.md).
+
+## Text and export follow-up
+
+- [ ] Match the original inline text tool, including placement, editing, movement, resizing and deletion.
+- [ ] Verify suggested talk and conference export filenames in the Windows save dialog.

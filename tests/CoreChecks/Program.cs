@@ -81,6 +81,13 @@ void Check(bool value, string message)
         throw new Exception(message);
     Console.WriteLine("PASS " + message);
 }
+foreach (var dates in new[] { "June 12, 2026 - June 14, 2026", "June 12-14, 2026", "June 12 – June 14, 2026", "2026-06-12 – 2026-06-14" })
+    Check(ExportName.Markdown("IndicoInk Summit", dates, "Opening / results: overview") ==
+        "2026-06-12 - IndicoInk Summit - Opening results overview notes.md", "export name for " + dates);
+Check(ExportName.Markdown("Local / Notes", "February 30, 2026") == "Local Notes notes.md", "undated event export");
+var longName = ExportName.Markdown("Conference", "", string.Concat(Enumerable.Repeat("🌐", 160)));
+Check(longName.Length <= 200 && longName.EndsWith("... notes.md") &&
+    Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(longName)) == longName, "Unicode-safe export filename length");
 var url = Links.Event("https://indico.example/event/271/timetable/?foo=bar")!;
 Check(url.AbsoluteUri == "https://indico.example/event/271", "canonical event identity");
 var json = """
