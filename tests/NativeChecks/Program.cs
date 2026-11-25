@@ -1,0 +1,138 @@
+using System.Drawing;
+using System.Net;
+using System.Runtime.InteropServices;
+using IndicoInk;
+using IndicoInk.Core;
+
+internal static class Program
+{
+    [STAThread]
+    private static int Main(string[] args)
+    {
+        var temp = Directory.CreateTempSubdirectory("IndicoInk-native-check").FullName;
+        try
+        {
+            string? ppt = null;
+            if (args.Contains("--powerpoint"))
+            {
+                ppt = Path.Combine(temp, "fixture.pptx");
+                CreatePresentation(ppt);
+            }
+            Run(temp, ppt).GetAwaiter().GetResult();
+            return 0;
+        }
+        finally
+        {
+            Directory.Delete(temp, true);
+        }
+    }
+
+    private static void CreatePresentation(string file)
+    {
+        var type = Type.GetTypeFromProgID("PowerPoint.Application")
+            ?? throw new InvalidOperationException("PowerPoint is unavailable.");
+        dynamic app = Activator.CreateInstance(type)!;
+        dynamic decks = app.Presentations;
+        dynamic deck = decks.Add(0);
+        try
+        {
+            dynamic slides = deck.Slides,
+                slide = slides.Add(1, 12);
+            Marshal.FinalReleaseComObject(slide);
+            Marshal.FinalReleaseComObject(slides);
+            deck.SaveAs(file, 24);
+        }
+        finally
+        {
+            deck.Close();
+            Marshal.FinalReleaseComObject(deck);
+            Marshal.FinalReleaseComObject(decks);
+            Marshal.FinalReleaseComObject(app);
+        }
+    }
+
+    private static async Task Run(string temp, string? ppt)
+    {
+        var data = await File.ReadAllBytesAsync(
+            Path.Combine(AppContext.BaseDirectory, "multi-page.pdf")
+        );
+        using var db = new Library(temp);
+        var uri = "https://indico.example/event/9";
+        var mat = new Material("Slides", "https://indico.example/slides.pdf", "application/pdf");
+        var talk = new Talk("t", "Workshop", "", "", "", "", "", uri, [mat]);
+        db.Save(new(uri, "Workshop", "", "UTC", [talk]));
+        var fetch = new Payload(data);
+        var slides = new Slides(db, new Network(_ => null, fetch));
+        var b = new Book(uri, talk.Id, mat.Url);
+        var file = await slides.Fetch(b, mat, default);
+        var doc = await Slides.Open(file);
+        if (doc.PageCount != 3)
+            throw new InvalidDataException("Expected three native PDF pages.");
+        var again = await slides.Fetch(b, mat, default);
+        if (fetch.Requests != 1 || again != file)
+            throw new Exception("Offline cache miss.");
+        using var stream = await Slides.Render(doc, 1, 800);
+        using var buffer = stream.AsStreamForRead();
+        using var image = new Bitmap(buffer);
+        using var output = new Bitmap(image);
+        using (var gfx = Graphics.FromImage(output))
+        {
+            Artwork.Paint(
+                gfx,
+                new("p", "#ff0000", 6, [new(.25f, .4f), new(.75f, .4f)]),
+                image.Width,
+                image.Height
+            );
+        }
+        var pixel = output.GetPixel(image.Width / 2, (int)(image.Height * .4));
+        if (pixel.R < 200 || pixel.G > 60)
+            throw new Exception("Expected red vector ink over the PDF.");
+        Console.WriteLine(
+            "PASS native PDF download, validation, offline cache, page rendering and stroke compositing."
+        );
+        var id = db.Open(b);
+        db.Change(id, [new(1, null, new("s", "#111111", 2, [new(.5f, .5f)]))]);
+        var newPdf = Path.Combine(temp, "updated.pdf");
+        File.Copy(file, newPdf);
+        db.ReplaceCachedBook(b, newPdf, Links.Hash("fixture revision"));
+        if (
+            !File.Exists(db.CachePath(b))
+            || db.Annotated(uri).Count != 0
+            || db.Pages(db.Open(b)).Count != 0
+        )
+            throw new Exception("Replacement did not switch the book atomically.");
+        Console.WriteLine(
+            "PASS explicit deck replacement switches cached file and removes superseded annotations."
+        );
+        if (ppt != null)
+        {
+            var power = new Material("Talk.pptx", "https://indico.example/talk.pptx");
+            var converter = new Slides(
+                db,
+                new Network(_ => null, new Payload(await File.ReadAllBytesAsync(ppt)))
+            );
+            var result = await converter.Fetch(new(uri, "t", power.Url), power, default);
+            if ((await Slides.Open(result)).PageCount != 1)
+                throw new InvalidDataException("Expected one converted slide.");
+            Console.WriteLine(
+                "PASS installed PowerPoint converts a downloaded presentation into a cached native PDF."
+            );
+        }
+    }
+
+    private sealed class Payload(byte[] value) : HttpMessageHandler
+    {
+        public int Requests;
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request,
+            CancellationToken token
+        )
+        {
+            Requests++;
+            return Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK) { Content = new ByteArrayContent(value) }
+            );
+        }
+    }
+}

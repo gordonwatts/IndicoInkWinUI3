@@ -21,4 +21,12 @@
     <FrameworkReference Include="Microsoft.WindowsDesktop.App" />
     <ProjectReference Include="../IndicoInk.Core/IndicoInk.Core.csproj" />
   </ItemGroup>
+  <Target Name="PublishWinUIResources" AfterTargets="Publish">
+    <ItemGroup>
+      <NativeResource Include="$(TargetDir)App.xbf;$(TargetDir)IndicoInk.pri" />
+    </ItemGroup>
+    <Copy SourceFiles="@(NativeResource)" DestinationFolder="$(PublishDir)" SkipUnchangedFiles="true"/>
+    <Copy SourceFiles="$(ProjectDir)Assets/indicoink.ico" DestinationFolder="$(PublishDir)Assets" SkipUnchangedFiles="true"/>
+  </Target>
 </Project>
+

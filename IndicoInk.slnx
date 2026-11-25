@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/IndicoInk.Core/IndicoInk.Core.csproj" />
+    <Project Path="src/IndicoInk/IndicoInk.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/CoreChecks/CoreChecks.csproj" />
+    <Project Path="tests/NativeChecks/NativeChecks.csproj" />
+  </Folder>
+</Solution>

@@ -5,16 +5,17 @@ using Microsoft.Data.Sqlite;
 
 internal static class PortChecks
 {
-    public static async Task Run(Action<bool,string> check)
+    public static async Task Run(Action<bool, string> check)
     {
-        var root=Directory.CreateTempSubdirectory("IndicoInk-port-check").FullName;
+        var root = Directory.CreateTempSubdirectory("IndicoInk-port-check").FullName;
         try
         {
-            var path=Path.Combine(root,"indicoink-persistence.sqlite3");
-            using(var old=new SqliteConnection($"Data Source={path};Pooling=False"))
+            var path = Path.Combine(root, "indicoink-persistence.sqlite3");
+            using (var old = new SqliteConnection($"Data Source={path};Pooling=False"))
             {
-                old.Open();using var cmd=old.CreateCommand();
-                cmd.CommandText="""
+                old.Open();
+                using var cmd = old.CreateCommand();
+                cmd.CommandText = """
                     CREATE TABLE conferences(id,source_url,title,dates,last_opened_at);
                     CREATE TABLE talks(id,conference_id,contribution_id,contribution_url,title,speaker,session_title,starts_at,ends_at,room,bookmarked);
                     CREATE TABLE decks(id,conference_id,talk_id,source_url,display_name,mime_type,selected,kind);
@@ -31,42 +32,99 @@ internal static class PortChecks
                     """;
                 cmd.ExecuteNonQuery();
             }
-            var cache=Directory.CreateDirectory(Path.Combine(root,"deck-cache","conference_a"));
-            File.WriteAllText(Path.Combine(cache.FullName,"deck_a.pdf"),"%PDF-fixture");
-            var original=File.ReadAllBytes(path);
-            using(var destination=new Library(Path.Combine(root,"native")))
+            var cache = Directory.CreateDirectory(Path.Combine(root, "deck-cache", "conference_a"));
+            File.WriteAllText(Path.Combine(cache.FullName, "deck_a.pdf"), "%PDF-fixture");
+            var original = File.ReadAllBytes(path);
+            using (var destination = new Library(Path.Combine(root, "native")))
             {
-                var stats=destination.ImportElectron(path,default);
-                check(stats==(1,2,1),"read-only Electron migration includes cached PDF, stroke and notebook");
-                var ev=destination.Get("https://indico.example/event/91")!;
-                var note=destination.Open(new(ev.Url,"7",Book.Notebook));
-                check(destination.Marks(note,2).Single().Text=="Keep me"&&destination.View(note).Pages==2&&destination.Bookmarks(ev.Url).Contains("7"),"notebook page, bookmarks and geometry migrate");
-                var edit=destination.Marks(note,2).Single();
-                destination.Change(note,[new(2,edit,null)]);
-                check(destination.ImportElectron(path,default).Marks==0&&destination.Marks(note,2).Count==0,"repeat import preserves a local deletion");
-                check(File.ReadAllBytes(path).SequenceEqual(original),"migration leaves the source database byte-identical");
+                var stats = destination.ImportElectron(path, default);
+                check(
+                    stats == (1, 2, 1),
+                    "read-only Electron migration includes cached PDF, stroke and notebook"
+                );
+                var ev = destination.Get("https://indico.example/event/91")!;
+                var note = destination.Open(new(ev.Url, "7", Book.Notebook));
+                check(
+                    destination.Marks(note, 2).Single().Text == "Keep me"
+                        && destination.View(note).Pages == 2
+                        && destination.Bookmarks(ev.Url).Contains("7"),
+                    "notebook page, bookmarks and geometry migrate"
+                );
+                var edit = destination.Marks(note, 2).Single();
+                destination.Change(note, [new(2, edit, null)]);
+                check(
+                    destination.ImportElectron(path, default).Marks == 0
+                        && destination.Marks(note, 2).Count == 0,
+                    "repeat import preserves a local deletion"
+                );
+                check(
+                    File.ReadAllBytes(path).SequenceEqual(original),
+                    "migration leaves the source database byte-identical"
+                );
                 destination.Delete(ev.Url);
-                check(destination.ImportElectron(path,default).Marks==2,"deleted conference can be imported again");
+                check(
+                    destination.ImportElectron(path, default).Marks == 2,
+                    "deleted conference can be imported again"
+                );
             }
-            var handler=new ExtractionHandler();
-            var result=await WebAgenda.Import(new("https://workshop.example/schedule"),new(),"test-only",new Network(_=>null,handler),null,default,handler);
-            check(result.Web&&result.Talks.Single().Materials.Count==1&&result.Talks.Single().Materials[0].IsSlide&&handler.UsedToken,"web extraction uses the configured endpoint and accepts only source links");
+            var handler = new ExtractionHandler();
+            var result = await WebAgenda.Import(
+                new("https://workshop.example/schedule"),
+                new(),
+                "test-only",
+                new Network(_ => null, handler),
+                null,
+                default,
+                handler
+            );
+            check(
+                result.Web
+                    && result.Talks.Single().Materials.Count == 1
+                    && result.Talks.Single().Materials[0].IsSlide
+                    && handler.UsedToken,
+                "web extraction uses the configured endpoint and accepts only source links"
+            );
         }
-        finally{Directory.Delete(root,true);}
+        finally
+        {
+            Directory.Delete(root, true);
+        }
     }
-    private sealed class ExtractionHandler:HttpMessageHandler
+
+    private sealed class ExtractionHandler : HttpMessageHandler
     {
         internal bool UsedToken;
-        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage req,CancellationToken ct)
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage req,
+            CancellationToken ct
+        )
         {
-            var payload="<html><body>Test schedule <a href='/meeting.pdf'>slides</a></body></html>";
-            if(req.Method==HttpMethod.Post)
+            var payload =
+                "<html><body>Test schedule <a href='/meeting.pdf'>slides</a></body></html>";
+            if (req.Method == HttpMethod.Post)
             {
-                UsedToken=req.Headers.Authorization?.Parameter=="test-only"&&req.RequestUri!.AbsolutePath.EndsWith("/responses");
-                var text="""{"title":"Workshop","dates":"Tomorrow","talks":[{"title":"Physics","materials":[{"title":"PDF","url":"https://workshop.example/meeting.pdf"},{"title":"Invented","url":"https://elsewhere.example/unknown.pdf"}]}]}""";
-                payload=System.Text.Json.JsonSerializer.Serialize(new {output=new[]{new {content=new[]{new{type="output_text",text}}}}});
+                UsedToken =
+                    req.Headers.Authorization?.Parameter == "test-only"
+                    && req.RequestUri!.AbsolutePath.EndsWith("/responses");
+                var text =
+                    """{"title":"Workshop","dates":"Tomorrow","talks":[{"title":"Physics","materials":[{"title":"PDF","url":"https://workshop.example/meeting.pdf"},{"title":"Invented","url":"https://elsewhere.example/unknown.pdf"}]}]}""";
+                payload = System.Text.Json.JsonSerializer.Serialize(
+                    new
+                    {
+                        output = new[]
+                        {
+                            new { content = new[] { new { type = "output_text", text } } },
+                        },
+                    }
+                );
             }
-            return Task.FromResult(new HttpResponseMessage(HttpStatusCode.OK){Content=new StringContent(payload,Encoding.UTF8)});
+            return Task.FromResult(
+                new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new StringContent(payload, Encoding.UTF8),
+                }
+            );
         }
     }
 }
