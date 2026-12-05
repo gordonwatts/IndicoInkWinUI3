@@ -9,6 +9,7 @@ if($Executable){$app=(Resolve-Path $Executable).Path}
 $checks=(Get-ChildItem "$repo/tests/CoreChecks/bin/$Configuration" -Recurse -Filter CoreChecks.exe | Select-Object -First 1).FullName
 $env:INDICOINK_NATIVE_DATA=Join-Path ([IO.Path]::GetTempPath()) ("IndicoInk-smoke-"+[guid]::NewGuid())
 $seedPdf="$PSScriptRoot/Fixtures/multi-page.pdf"
+if($ExportDialogs){$seedPdf="$PSScriptRoot/Fixtures/export-edges.pdf"}
 $listener=$null
 if($BrowserLink){
     $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
@@ -187,6 +188,21 @@ try {
         Invoke-Control 'Back to agenda'
         $conferenceMarkdown=Export-TestTalk -Event
         if ($talkMarkdown -notmatch '### Slide 1' -or $conferenceMarkdown -notmatch '### Slide 1'){throw 'Saved export missing annotation.'}
+        Add-Type -AssemblyName System.Drawing.Common
+        foreach($markdown in $talkMarkdown,$conferenceMarkdown){
+            $data=[regex]::Match($markdown,'data:image/png;base64,([A-Za-z0-9+/=]+)').Groups[1].Value
+            $stream=[IO.MemoryStream]::new([Convert]::FromBase64String($data))
+            try {
+                $image=[Drawing.Bitmap]::new($stream)
+                try {
+                    if([Math]::Abs($image.Width/$image.Height-16/9) -gt .005){throw "Export distorted the 16:9 slide: $($image.Size)"}
+                    $left=$image.GetPixel([int]($image.Width*22/960),[int]($image.Height*36/540))
+                    $right=$image.GetPixel([int]($image.Width*938/960),[int]($image.Height*504/540))
+                    if($left.R -lt 240 -or $left.G -gt 15 -or $right.B -lt 240 -or $right.R -gt 15){throw "Slide corner markers misplaced in Markdown PNG: $left, $right"}
+                } finally {$image.Dispose()}
+            } finally {$stream.Dispose()}
+        }
+        Write-Output 'PASS both embedded PNGs preserve widescreen geometry and the source marks near opposite corners.'
         Write-Output 'PASS Cancel and unchanged talk and conference filename suggestions in Windows.'
         return
     }

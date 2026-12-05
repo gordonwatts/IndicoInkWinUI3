@@ -106,6 +106,27 @@ internal static class Program
                 throw new Exception("Both lines should be legible on the dark slide.");
         }
         Console.WriteLine("PASS exported multiline note contrast and placement at the page edge.");
+        // The API takes a logical render width. Exercise physical rasters from
+        // both standard and scaled displays with a mark directly on a PDF target.
+        foreach (var rasterWidth in new[] { 1600, 2000, 2400 })
+        {
+            using var raster = new Bitmap(rasterWidth, rasterWidth * 9 / 16);
+            raster.SetResolution(96f * rasterWidth / 1600, 96f * rasterWidth / 1600);
+            using (var gfx = Graphics.FromImage(raster))
+            {
+                gfx.Clear(Color.White);
+                gfx.FillRectangle(Brushes.Blue, raster.Width * .94f, raster.Height * .88f,
+                    raster.Width * .05f, raster.Height * .1f);
+            }
+            Mark dot = new("right-edge", "#ff0000", 12, [new(.965f, .93f)]);
+            using var png = new MemoryStream(Artwork.ExportPng(raster, [dot], 1600));
+            using var exported = new Bitmap(png);
+            if (exported.Size != new Size(1600, 900) || exported.GetPixel(1517, 819).B < 240
+                || exported.GetPixel(1517, 819).R > 15 || exported.GetPixel(1544, 837).G > 15
+                || exported.GetPixel(1544, 837).R < 240)
+                throw new Exception($"Right-edge content or ink misaligned for {rasterWidth}px source, {exported.Size} output.");
+        }
+        Console.WriteLine("PASS complete widescreen slide and right-edge ink at 100%, 125% and 150% raster scales.");
         var id = db.Open(b);
         db.Change(id, [new(1, null, new("s", "#111111", 2, [new(.5f, .5f)]))]);
         var newPdf = Path.Combine(temp, "updated.pdf");

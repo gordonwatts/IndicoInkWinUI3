@@ -1,11 +1,39 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
+using System.Drawing.Imaging;
 using IndicoInk.Core;
 
 namespace IndicoInk;
 
 internal static class Artwork
 {
+    public static byte[] ExportPng(Bitmap? slide, List<Mark> marks, int width)
+    {
+        // PDF render options use logical pixels. Use the decoded bitmap's aspect
+        // ratio and map the entire source into the same pixel space as the marks.
+        int height = slide == null ? 2200 : Math.Max(1, (int)Math.Round((double)width * slide.Height / slide.Width));
+        using var image = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        image.SetResolution(96, 96);
+        using (var g = Graphics.FromImage(image))
+        {
+            g.Clear(Color.White);
+            if (slide != null)
+            {
+                g.PageUnit = GraphicsUnit.Pixel;
+                g.InterpolationMode = InterpolationMode.HighQualityBicubic;
+                g.PixelOffsetMode = PixelOffsetMode.Half;
+                g.DrawImage(slide, new Rectangle(0, 0, width, height),
+                    0, 0, slide.Width, slide.Height, GraphicsUnit.Pixel);
+            }
+            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            foreach (var mark in marks)
+                Paint(g, mark, image.Width, image.Height);
+        }
+        using var result = new MemoryStream();
+        image.Save(result, ImageFormat.Png);
+        return result.ToArray();
+    }
+
     // Stored widths are in pixels at a 1000-pixel page width. Points are fractions
     // of each page so the same geometry can be used for display and PNG export.
     public static float Radius(Mark m, Sample p, float width) =>

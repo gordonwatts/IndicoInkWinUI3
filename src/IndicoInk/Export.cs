@@ -1,5 +1,4 @@
 using System.Drawing;
-using System.Drawing.Imaging;
 using System.Net;
 using System.Text;
 using IndicoInk.Core;
@@ -114,19 +113,7 @@ public sealed partial class MainWindow
         using var stream = pdf == null ? null : await Slides.Render(pdf, page, width);
         using var source = stream?.AsStreamForRead();
         using var slide = source == null ? null : new Bitmap(source);
-        using var image = new Bitmap(width, slide?.Height ?? 2200, PixelFormat.Format32bppArgb);
-        using (var g = Graphics.FromImage(image))
-        {
-            g.Clear(Color.White);
-            if (slide != null)
-                g.DrawImageUnscaled(slide, 0, 0);
-            g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            foreach (var mark in marks)
-                Artwork.Paint(g, mark, image.Width, image.Height);
-        }
-        using var result = new MemoryStream();
-        image.Save(result, ImageFormat.Png);
-        return result.ToArray();
+        return Artwork.ExportPng(slide, marks, width);
     }
 }
 

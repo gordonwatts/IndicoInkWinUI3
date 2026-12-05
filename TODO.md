@@ -49,6 +49,8 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 
 ## Text and export follow-up
 
+- [x] Reproduce right-edge clipping when the PDF bitmap is wider than the requested export width. Verify full slide bounds and ink placement at three raster scales, inspect both Markdown exports, and confirm both corner markers and the typed annotation are visible in MarkView 0.3.31.
+
 - [x] Replace the modal Add text command with an inline Text tool, editing, move and resize grips, explicit deletion and keyboard support.
 - [x] Verify suggested talk and conference export filenames in the actual Windows dialogs, including Cancel and saving the defaults unchanged.
 - [x] Check that a multiline exported note remains legible on a dark slide and fits near the page edge.
