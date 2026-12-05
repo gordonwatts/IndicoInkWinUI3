@@ -218,6 +218,8 @@ internal sealed partial class Workspace : IDisposable
         navigate.Flyout = pageMenu;
         undo = IconButton(Symbol.Undo, "Undo", () => History(false));
         redo = IconButton(Symbol.Redo, "Redo", () => History(true));
+        ToolTipService.SetToolTip(undo, "Undo (Ctrl+Z)");
+        ToolTipService.SetToolTip(redo, "Redo (Ctrl+Y)");
         UpdateHistory();
         var tools = Row();
         foreach (string name in new[] { "Pen", "Text", "Eraser", "Pan" })
@@ -274,6 +276,8 @@ internal sealed partial class Workspace : IDisposable
         var head = referenceStart != null ? Column(bar) : Book.IsNotebook ? Column(header) : Column(header, bar);
         head.Spacing = 5;
         Root = Sections(head, content);
+        // Pane-wide shortcuts stay active without creating a tooltip over the paper.
+        Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         scroll.SizeChanged += (_, _) =>
         {
             SizePages();
@@ -610,7 +614,7 @@ internal sealed partial class Workspace : IDisposable
     private async Task<FrameworkElement> ReferencePane(ActionPanel notebookTools)
     {
         var notes = Sections(notebookTools, scroll);
-        Named(notes, "Talk notebook");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(notes, "Talk notebook");
         var m = Preferred();
         if (m == null)
         {
@@ -644,7 +648,8 @@ internal sealed partial class Workspace : IDisposable
                 referenceEditor.Go(stored);
         };
         var grid = new Grid();
-        var left = Named(referenceEditor.Root, "Reference slides");
+        var left = referenceEditor.Root;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(left, "Reference slides");
         var drag = Named(new Thumb
         {
             HorizontalAlignment = HorizontalAlignment.Stretch,

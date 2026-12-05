@@ -28,7 +28,8 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 ## Remaining acceptance work
 
 - [x] Reproduce pen drag scrolling a PDF using Windows synthetic pen input. Verify the fixed release saves a continuous stroke with changing pressure, holds the viewport steady, and scrolls on the following finger swipe. Repeat with `tests/WindowsSmoke.ps1 -Configuration Release -Digitizer`.
-- [ ] Confirm the pen-to-scroll fix with the physical pen on the ARM tablet.
+- [x] Confirm continuous drawing with the physical pen on the ARM tablet. The tablet owner verified the fix.
+- [x] Reproduce the Ctrl+Z tooltip with pen hover after writing. Verify it stays off the slide in the extracted tablet ZIP while Ctrl+Z, Ctrl+Y and finger scrolling still work.
 
 - [ ] On a pen-enabled Windows device, verify physical pressure response, inverted/barrel erasing, drag-to-edit, two-finger zoom and touch momentum. The user confirmed mouse drawing. The optional physical mouse-click check stopped before sending input because another window covered the target. Native ink compositing and keyboard-accessible note editing passed.
 - [ ] Compare long-deck navigation speed, peak memory and pen latency on representative conference hardware. The reproducible measurement so far covers idle library memory.

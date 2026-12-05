@@ -20,6 +20,7 @@ public sealed partial class MainWindow : Window
     internal Preferences Prefs;
     private readonly NavigationView nav = new()
     {
+        KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden,
         IsBackButtonVisible = NavigationViewBackButtonVisible.Collapsed,
         IsSettingsVisible = false,
         OpenPaneLength = 188,

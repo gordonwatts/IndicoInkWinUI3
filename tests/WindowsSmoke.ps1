@@ -139,15 +139,39 @@ try {
         $bounds=$roll.Current.BoundingRectangle
         $x=[int]($bounds.Left+$bounds.Width*.37)
         $y=[int]($bounds.Top+$bounds.Height*.65)
-        [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$true)
+        $checkHover=[Action]{
+            $shortcut=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Ctrl+Z',[System.Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+            $owner=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$proc.Id)
+            $timer=[Diagnostics.Stopwatch]::StartNew()
+            while($timer.ElapsedMilliseconds -lt 2500){
+                $windows=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$owner)
+                foreach($w in $windows){
+                    if($w.FindFirst([System.Windows.Automation.TreeScope]::Subtree,$shortcut)){
+                        throw 'Ctrl+Z appeared over the slide while the pen hovered after writing.'
+                    }
+                }
+                Start-Sleep -Milliseconds 100
+            }
+        }
+        [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$true,$checkHover)
         if([Math]::Abs($scroll.Current.VerticalScrollPercent-$pos) -gt .2){throw 'The pen scrolled the slide.'}
         [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$false)
         Start-Sleep -Milliseconds 350
         if($scroll.Current.VerticalScrollPercent -le $pos+.2){throw 'The finger swipe did not scroll the slide.'}
+        Add-Type -AssemblyName System.Windows.Forms
+        $roll.SetFocus()
+        foreach($key in 'z','y'){
+            if([SmokePointer]::GetForegroundWindow() -ne $proc.MainWindowHandle){throw 'The test window lost keyboard focus.'}
+            [System.Windows.Forms.SendKeys]::SendWait("^$key")
+            $expected=($key -eq 'y')
+            $undo=Find-Control 'Undo'
+            for($i=0;$i -lt 20 -and $undo.Current.IsEnabled -ne $expected;$i++){Start-Sleep -Milliseconds 100}
+            if($undo.Current.IsEnabled -ne $expected){throw "Ctrl+$key did not update the ink history."}
+        }
         Close-TestWindow
         & $checks --verify-pen $env:INDICOINK_NATIVE_DATA
         if($LASTEXITCODE){throw 'Saved pen samples did not match the injected drag.'}
-        Write-Output 'PASS pen stroke kept the slide stationary and the following touch swipe scrolled.'
+        Write-Output 'PASS pen stroke and hover without the shortcut tooltip, finger scrolling, Ctrl+Z and Ctrl+Y.'
         return
     }
     if($ExportDialogs){

@@ -17,6 +17,9 @@ public static class SmokePointer
     static extern IntPtr WindowFromPoint(Point point);
 
     [DllImport("user32")]
+    public static extern IntPtr GetForegroundWindow();
+
+    [DllImport("user32")]
     static extern IntPtr GetAncestor(IntPtr h, uint flags);
 
     [DllImport("user32")]
@@ -179,7 +182,7 @@ public static class SmokePointer
     [DllImport("user32")]
     private static extern void DestroySyntheticPointerDevice(IntPtr device);
 
-    public static void DigitizerDrag(IntPtr window, int x, int y, bool pen)
+    public static void DigitizerDrag(IntPtr window, int x, int y, bool pen, Action whileHovering = null)
     {
         uint type = pen ? 3u : 2u; // PT_PEN or PT_TOUCH
         IntPtr device = CreateSyntheticPointerDevice(type, 1, 3);
@@ -197,13 +200,14 @@ public static class SmokePointer
                 const uint inContactAndInRange = 6, down = 0x10000, update = 0x20000, up = 0x40000;
                 var packet = new DevicePacket {
                     type = type, info = new PointerInfo { type = type, id = 1, pixel = point,
-                        flags = step == 21 ? up : inContactAndInRange | (step == 0 ? down : update) },
+                        flags = step == 21 ? (pen ? up | 2u : up) : inContactAndInRange | (step == 0 ? down : update) },
                     mask = pen ? 1u : 0u, pressure = pen && step < 21 ? (uint)(250 + step * 25) : 0u
                 };
                 if (!InjectSyntheticPointerInput(device, ref packet, 1))
                     throw new System.ComponentModel.Win32Exception();
                 Thread.Sleep(18);
             }
+            if (pen && whileHovering != null) whileHovering();
         }
         finally
         {
