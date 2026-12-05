@@ -149,6 +149,69 @@ public static class SmokePointer
     public static void Click(IntPtr root, int x, int y) => Gesture(root, x, y, 0);
     public static void Stroke(IntPtr root, int x, int y) => Gesture(root, x, y, 6);
 
+    // Layouts from WinUser.h. POINTER_TYPE_INFO's union is sized for TOUCH_INFO,
+    // even when the active member is PEN_INFO.
+    [StructLayout(LayoutKind.Sequential)]
+    private struct PointerInfo
+    {
+        public uint type, id, frame, flags;
+        public IntPtr device, target;
+        public Point pixel, himetric, rawPixel, rawHimetric;
+        public uint time, history, input, keys;
+        public ulong performance;
+        public uint buttonChange;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct DevicePacket
+    {
+        public uint type;
+        public PointerInfo info;
+        public uint flags, mask, pressure, rotation;
+        public int tiltX, tiltY;
+        public uint padding0, padding1, padding2, padding3, padding4, padding5;
+    }
+
+    [DllImport("user32", SetLastError = true)]
+    private static extern IntPtr CreateSyntheticPointerDevice(uint type, uint count, uint feedback);
+    [DllImport("user32", SetLastError = true)]
+    private static extern bool InjectSyntheticPointerInput(IntPtr device, ref DevicePacket packet, uint count);
+    [DllImport("user32")]
+    private static extern void DestroySyntheticPointerDevice(IntPtr device);
+
+    public static void DigitizerDrag(IntPtr window, int x, int y, bool pen)
+    {
+        uint type = pen ? 3u : 2u; // PT_PEN or PT_TOUCH
+        IntPtr device = CreateSyntheticPointerDevice(type, 1, 3);
+        if (device == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+        try
+        {
+            SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x53);
+            Thread.Sleep(200);
+            for (int step = 0; step <= 21; step++)
+            {
+                int offset = Math.Min(step, 20);
+                var point = new Point { X = x + offset * 2, Y = y - offset * 6 };
+                if (GetAncestor(WindowFromPoint(point), 2) != window)
+                    throw new InvalidOperationException("Another window covers the digitizer test point.");
+                const uint inContactAndInRange = 6, down = 0x10000, update = 0x20000, up = 0x40000;
+                var packet = new DevicePacket {
+                    type = type, info = new PointerInfo { type = type, id = 1, pixel = point,
+                        flags = step == 21 ? up : inContactAndInRange | (step == 0 ? down : update) },
+                    mask = pen ? 1u : 0u, pressure = pen && step < 21 ? (uint)(250 + step * 25) : 0u
+                };
+                if (!InjectSyntheticPointerInput(device, ref packet, 1))
+                    throw new System.ComponentModel.Win32Exception();
+                Thread.Sleep(18);
+            }
+        }
+        finally
+        {
+            DestroySyntheticPointerDevice(device);
+            SetWindowPos(window, new IntPtr(-2), 0, 0, 0, 0, 0x13);
+        }
+    }
+
     private static void Gesture(IntPtr root, int x, int y, int steps)
     {
         GetCursorPos(out var old);

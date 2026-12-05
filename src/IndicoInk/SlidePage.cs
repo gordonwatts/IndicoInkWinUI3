@@ -25,6 +25,7 @@ internal sealed partial class SlidePage
     private readonly Dictionary<string, List<FrameworkElement>> visuals = [];
     private uint loadedWidth;
     private uint? pointer;
+    private bool penContact;
     private List<Sample> points = [];
     private readonly List<Edit> erased = [];
     private Polyline? preview;
@@ -259,7 +260,8 @@ internal sealed partial class SlidePage
             return;
         var p = e.GetCurrentPoint(ink);
         if (
-            !p.Properties.IsLeftButtonPressed
+            !(p.PointerDeviceType == PointerDeviceType.Pen && p.IsInContact)
+            && !p.Properties.IsLeftButtonPressed
             && !p.Properties.IsEraser
             && !p.Properties.IsBarrelButtonPressed
         )
@@ -276,6 +278,16 @@ internal sealed partial class SlidePage
             e.Handled = true;
             return;
         }
+        penContact = p.PointerDeviceType == PointerDeviceType.Pen;
+        if (penContact)
+            workspace.BeginPenContact();
+        if (!ink.CapturePointer(e.Pointer))
+        {
+            EndPenContact();
+            return;
+        }
+        pointer = e.Pointer.PointerId;
+        e.Handled = true;
         erasing =
             workspace.Tool == "Eraser"
             || p.Properties.IsEraser
@@ -284,14 +296,8 @@ internal sealed partial class SlidePage
         if (!erasing && workspace.Tool == "Pan")
         {
             panPosition = e.GetCurrentPoint(null).Position;
-            pointer = e.Pointer.PointerId;
-            ink.CapturePointer(e.Pointer);
-            e.Handled = true;
             return;
         }
-        pointer = e.Pointer.PointerId;
-        ink.CapturePointer(e.Pointer);
-        e.Handled = true;
         if (erasing)
         {
             erased.Clear();
@@ -364,9 +370,17 @@ internal sealed partial class SlidePage
         ink?.ReleasePointerCapture(e.Pointer);
     }
 
+    private void EndPenContact()
+    {
+        if (!penContact) return;
+        penContact = false;
+        workspace.EndPenContact();
+    }
+
     private void Finish()
     {
         pointer = null;
+        EndPenContact();
         if (panPosition != null)
         {
             panPosition = null;

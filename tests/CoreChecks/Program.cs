@@ -32,6 +32,18 @@ if (args is ["--credentials"])
     Console.WriteLine("PASS Windows Credential Manager write, read, list and delete.");
     return;
 }
+if (args is ["--verify-pen", var penFolder])
+{
+    using var store = new Library(penFolder);
+    var testDeck = store.Open(new("https://indico.example/event/1", "1", "https://indico.example/files/slides.pdf"));
+    var stroke = store.Marks(testDeck, 1).Single();
+    var points = stroke.Points;
+    if (stroke.Text != null || points.Count < 3 || points[0].Y - points.Min(p => p.Y) < .04 ||
+        points.Max(p => p.Pressure) - points.Min(p => p.Pressure) < .1)
+        throw new Exception("Expected one continuous, pressure-varying pen stroke.");
+    Console.WriteLine("PASS continuous pen stroke persisted with varying pressure.");
+    return;
+}
 if (args is ["--seed", var folder, var pdf])
 {
     using var store = new Library(folder);

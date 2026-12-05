@@ -500,6 +500,21 @@ internal sealed partial class Workspace : IDisposable
     internal void Pan(double dx, double dy) =>
         scroll.ChangeView(scroll.HorizontalOffset + dx, scroll.VerticalOffset + dy, null, true);
 
+    private int activePenContacts;
+
+    internal void BeginPenContact()
+    {
+        // ScrollViewer otherwise takes capture when a pen moves past the pan threshold.
+        if (++activePenContacts == 1)
+            roll.ManipulationMode &= ~ManipulationModes.System;
+    }
+
+    internal void EndPenContact()
+    {
+        if (--activePenContacts == 0)
+            roll.ManipulationMode |= ManipulationModes.System;
+    }
+
     private void Zoom(float z) => scroll.ChangeView(null, null, Math.Clamp(z, 1, 4));
 
     internal void Go(int page)

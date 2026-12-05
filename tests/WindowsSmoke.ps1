@@ -1,4 +1,4 @@
-param([string]$Configuration='Debug', [switch]$Pointer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink)
+param([string]$Configuration='Debug', [switch]$Pointer, [switch]$Digitizer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -Path "$PSScriptRoot/SmokePointer.cs"
@@ -130,6 +130,26 @@ try {
     $timer.Stop()
     $proc.Refresh()
     Write-Output ("Library ready {0} ms, working set {1:N1} MiB, private bytes {2:N1} MiB" -f $timer.ElapsedMilliseconds,($proc.WorkingSet64/1MB),($proc.PrivateMemorySize64/1MB))
+    if($Digitizer){
+        Open-Deck
+        Set-TestSize 980 760
+        $roll=Find-Control 'SlideRoll' -ById
+        $scroll=$roll.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        $pos=$scroll.Current.VerticalScrollPercent
+        $bounds=$roll.Current.BoundingRectangle
+        $x=[int]($bounds.Left+$bounds.Width*.37)
+        $y=[int]($bounds.Top+$bounds.Height*.65)
+        [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$true)
+        if([Math]::Abs($scroll.Current.VerticalScrollPercent-$pos) -gt .2){throw 'The pen scrolled the slide.'}
+        [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$false)
+        Start-Sleep -Milliseconds 350
+        if($scroll.Current.VerticalScrollPercent -le $pos+.2){throw 'The finger swipe did not scroll the slide.'}
+        Close-TestWindow
+        & $checks --verify-pen $env:INDICOINK_NATIVE_DATA
+        if($LASTEXITCODE){throw 'Saved pen samples did not match the injected drag.'}
+        Write-Output 'PASS pen stroke kept the slide stationary and the following touch swipe scrolled.'
+        return
+    }
     if($ExportDialogs){
         Open-Deck
         Invoke-Control 'Text'
