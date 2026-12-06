@@ -2,6 +2,8 @@
 
 IndicoInk is a native WinUI 3 desktop app for browsing conference agendas, writing on slides and exporting annotated talks. It runs as a single Windows process and renders PDFs with Windows.Data.Pdf. It uses Windows Credential Manager for Indico and agenda-extraction keys.
 
+This Windows edition builds on the original Electron app, which introduced IndicoInk’s workflow for finding conference talks, annotating slides, and taking notes alongside them. The original app and its development history are available in [gordonwatts/IndicoInk](https://github.com/gordonwatts/IndicoInk).
+
 ## Run
 
 To run on another Windows 11 PC or tablet, copy `artifacts/IndicoInk-Windows-x64.zip` to the device. In File Explorer, choose **Extract All**, open the extracted folder and double-click **IndicoInk.exe**. Keep the other files in that folder alongside the executable.
