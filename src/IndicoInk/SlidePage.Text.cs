@@ -101,7 +101,7 @@ internal sealed partial class SlidePage
         }
         float x = (float)Math.Clamp(point.X / Frame.Width, 0, .88);
         float y = (float)Math.Clamp(point.Y / Frame.Height, 0, Math.Max(0, 1 - 40 / Frame.Height));
-        var draft = new Mark(Mark.NewId(), "#202124", 1, [new(x, y)], "", Math.Min(.26f, 1 - x));
+        var draft = new Mark(Mark.NewId(), workspace.Color, 1, [new(x, y)], "", Math.Min(.26f, 1 - x));
         var card = new NoteCard(this, null, draft);
         notes!.Children.Add(card);
         EditNote(card);
@@ -156,10 +156,8 @@ internal sealed partial class SlidePage
             CornerRadius = new CornerRadius(6);
             BorderThickness = new Thickness(1);
             BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["ControlStrokeColorDefaultBrush"];
-            Background = new SolidColorBrush(Colors.FloralWhite);
-            var c = MainWindow.InkColor(draft.Color);
-            if (.299 * c.R + .587 * c.G + .114 * c.B > 180)
-                Background = new SolidColorBrush(Colors.DarkSlateGray);
+            var paper = Artwork.NotePaper(System.Drawing.ColorTranslator.FromHtml(draft.Color));
+            Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, paper.R, paper.G, paper.B));
             IsHitTestVisible = page.workspace.Tool != "Eraser";
             foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
                 ColumnDefinitions.Add(new() { Width = width });
@@ -283,7 +281,7 @@ internal sealed partial class SlidePage
             Editor = null;
             var button = new Button
             {
-                Content = new TextBlock { Text = Draft.Text, TextWrapping = TextWrapping.Wrap, Foreground = Brush(Draft.Color),
+                Content = new TextBlock { Text = Draft.Text, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Colors.Black),
                     FontSize = Math.Max(10, .019 * page.Frame.Width) },
                 Background = new SolidColorBrush(Colors.Transparent), BorderThickness = new Thickness(0),
                 Padding = new Thickness(3, 5, 3, 5), MinWidth = 0,

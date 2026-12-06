@@ -44,7 +44,7 @@ if (args is ["--verify-pen", var penFolder])
     Console.WriteLine("PASS continuous pen stroke persisted with varying pressure.");
     return;
 }
-if (args is ["--seed", var folder, var pdf])
+if (args is ["--seed" or "--seed-navigator", var folder, var pdf])
 {
     using var store = new Library(folder);
     var fixture = new Material(
@@ -63,6 +63,8 @@ if (args is ["--seed", var folder, var pdf])
         "https://indico.example/event/1/contributions/1/",
         [fixture]
     );
+    if (args[0] == "--seed-navigator" && Environment.GetEnvironmentVariable("INDICOINK_TEST_DECK") is string otherDeck)
+        session.Materials.Add(new Material("Supplementary slides", otherDeck, "application/pdf"));
     var meeting = new Conference(
         "https://indico.example/event/1",
         "Native test conference",
@@ -85,6 +87,13 @@ if (args is ["--seed", var folder, var pdf])
     var target = store.CachePath(new(meeting.Url, session.Id, fixture.Url));
     Directory.CreateDirectory(Path.GetDirectoryName(target)!);
     File.Copy(pdf, target, true);
+    if (args[0] == "--seed-navigator")
+    {
+        var deck = store.Open(new(meeting.Url, session.Id, fixture.Url));
+        foreach (var page in new[] { 1, 96 })
+            store.Change(deck, [new(page, null, new Mark(Mark.NewId(), "#111111", 2,
+                [new(.2f, .3f)], $"Slide {page} note"))]);
+    }
     return;
 }
 void Check(bool value, string message)

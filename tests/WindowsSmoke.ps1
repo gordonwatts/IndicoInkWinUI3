@@ -1,4 +1,4 @@
-param([string]$Configuration='Debug', [switch]$Pointer, [switch]$Digitizer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink)
+param([string]$Configuration='Debug', [switch]$Pointer, [switch]$Digitizer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink, [switch]$LongNavigator, [switch]$KeyboardNavigator)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -Path "$PSScriptRoot/SmokePointer.cs"
@@ -25,10 +25,29 @@ if($BrowserLink){
     $seedPdf=Join-Path $env:INDICOINK_NATIVE_DATA 'browser-link.pdf'
     [IO.File]::WriteAllBytes($seedPdf,[Text.Encoding]::Latin1.GetBytes($linked))
 }
-& $checks --seed $env:INDICOINK_NATIVE_DATA $seedPdf
+$seedMode='--seed'
+if($LongNavigator -or $KeyboardNavigator){
+    $null=New-Item -ItemType Directory -Force $env:INDICOINK_NATIVE_DATA
+    foreach($assembly in Get-ChildItem (Split-Path $app) -Filter 'UglyToad.PdfPig*.dll'){
+        [void][Reflection.Assembly]::LoadFrom($assembly.FullName)
+    }
+    $doc=[UglyToad.PdfPig.Writer.PdfDocumentBuilder]::new()
+    for($i=0;$i -lt 96;$i++){$null=$doc.AddPage(720,540)}
+    $seedPdf=Join-Path $env:INDICOINK_NATIVE_DATA 'long-deck.pdf'
+    [IO.File]::WriteAllBytes($seedPdf,$doc.Build())
+    $doc.Dispose()
+    $seedMode='--seed-navigator'
+    if($LongNavigator){
+        $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
+        $listener.Start()
+        $env:INDICOINK_TEST_DECK="http://127.0.0.1:$($listener.LocalEndpoint.Port)/supplement.pdf"
+    }
+}
+& $checks $seedMode $env:INDICOINK_NATIVE_DATA $seedPdf
 if($LASTEXITCODE){throw "Fixture initialization failed"}
 function Open-TestWindow {
-    $script:proc=Start-Process $app -PassThru -WindowStyle Hidden
+    $style=if($KeyboardNavigator){'Normal'}else{'Hidden'}
+    $script:proc=Start-Process $app -PassThru -WindowStyle $style
     for($i=0;$i -lt 100;$i++){
         $proc.Refresh()
         if($proc.HasExited){throw "Application exited ($($proc.ExitCode))"}
@@ -70,6 +89,7 @@ function Invoke-Element($el){
 }
 function Capture-Review([string]$file){
     if(!$ReviewDirectory){return}
+    Start-Sleep -Milliseconds 450 # Let WinUI finish its navigation and selection transitions.
     Add-Type -AssemblyName System.Drawing.Common
     $null=New-Item -ItemType Directory -Force $ReviewDirectory
     $r=$win.Current.BoundingRectangle
@@ -95,7 +115,7 @@ function Assert-Visible($name){
     }
 }
 function Open-Deck {
-    Invoke-Control 'Open agenda'
+    Invoke-Control 'Open agenda for Native test conference'
     Invoke-Control 'Tracking workshop'
     $null=Find-Control 'SlideRoll' -ById
 }
@@ -104,7 +124,7 @@ $eventFile='2026-11-24 - Native test conference notes.md'
 function Export-TestTalk([switch]$Event,[switch]$Cancel) {
     $name=if($Event){$eventFile}else{$talkFile}
     if($Event){Invoke-Control 'Conference actions'}
-    $command=if($Event){'Export event notes'}else{'Export talk'}
+    $command=if($Event){'Export event notes'}else{'Export annotated slides'}
     $saveDialog=[SmokePointer]::CheckSaveDialog($proc.Id,$name,$Cancel.IsPresent)
     Invoke-Control $command
     $saveDialog.GetAwaiter().GetResult() | Out-Null
@@ -122,15 +142,145 @@ function Export-TestTalk([switch]$Event,[switch]$Cancel) {
     return [IO.File]::ReadAllText($path)
 }
 function Close-TestWindow {
-    if($proc -and !$proc.HasExited){$null=$proc.CloseMainWindow();if(!$proc.WaitForExit(6500)){Stop-Process -Id $proc.Id}}
+    if($proc -and !$proc.HasExited){
+        $null=$proc.CloseMainWindow()
+        if(!$proc.WaitForExit(6500) -and !$proc.HasExited){Stop-Process -InputObject $proc -ErrorAction SilentlyContinue}
+    }
 }
 try {
     $timer=[Diagnostics.Stopwatch]::StartNew()
     Open-TestWindow
-    $null=Find-Control 'Open agenda'
+    $null=Find-Control 'Open agenda for Native test conference'
     $timer.Stop()
     $proc.Refresh()
     Write-Output ("Library ready {0} ms, working set {1:N1} MiB, private bytes {2:N1} MiB" -f $timer.ElapsedMilliseconds,($proc.WorkingSet64/1MB),($proc.PrivateMemorySize64/1MB))
+    if($LongNavigator -or $KeyboardNavigator){
+        function Send-TestKey($key){
+            if([SmokePointer]::GetForegroundWindow() -ne $proc.MainWindowHandle){throw "Test window lost keyboard focus before $key. No key was sent."}
+            [System.Windows.Forms.SendKeys]::SendWait($key)
+            Start-Sleep -Milliseconds 80
+        }
+        function Tab-To($name){
+            for($i=0;$i -lt 100;$i++){
+                if([System.Windows.Automation.AutomationElement]::FocusedElement.Current.Name -eq $name){return}
+                Send-TestKey '{TAB}'
+            }
+            throw "Could not reach $name using Tab."
+        }
+        if($KeyboardNavigator){
+            Add-Type -AssemblyName System.Windows.Forms
+            [Microsoft.VisualBasic.Interaction]::AppActivate($proc.Id)
+            (Find-Control 'Open agenda for Native test conference').SetFocus()
+            for($i=0;$i -lt 20 -and [SmokePointer]::GetForegroundWindow() -ne $proc.MainWindowHandle;$i++){Start-Sleep -Milliseconds 100}
+            Send-TestKey '{ENTER}'
+            $null=Find-Control 'Conference day'
+            Tab-To 'Tracking workshop'
+            Send-TestKey '{ENTER}'
+        } else {Open-Deck}
+        $null=Find-Control 'Slide 1 / 96'
+        if($LongNavigator){
+            $numbers=Find-Control 'SlideNumbers' -ById
+            function Read-SlideItem($list,$name){
+                $list.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+                    [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name))
+            }
+            $first=Read-SlideItem $numbers 'Slide 1, annotated'
+            $middle=Read-SlideItem $numbers 'Slide 20'
+            if(!$middle -or $middle.Current.BoundingRectangle.Top -le $first.Current.BoundingRectangle.Top){throw 'Slide numbers did not wrap.'}
+            Capture-Review 'wrapped-numbers'
+            Invoke-Element $middle
+            Start-Sleep -Milliseconds 1000
+            $null=Find-Control 'Slide 20 / 96'
+            Invoke-Control 'Talk actions'
+            Invoke-Control 'Full screen (F11)'
+            $null=Find-Control 'Exit full screen'
+            Start-Sleep -Milliseconds 450
+            $viewport=(Find-Control 'SlideRoll' -ById).Current.BoundingRectangle
+            $screen=$win.Current.BoundingRectangle
+            foreach($edge in 'Left','Right','Top','Bottom'){
+                if([Math]::Abs($viewport.$edge-$screen.$edge) -gt 2){throw "Fullscreen $edge mismatch: $viewport inside $screen"}
+            }
+            Capture-Review 'fullscreen'
+            Add-Type -AssemblyName System.Windows.Forms
+            [Microsoft.VisualBasic.Interaction]::AppActivate($proc.Id)
+            (Find-Control 'SlideRoll' -ById).SetFocus()
+            Send-TestKey '{ESC}'
+            Start-Sleep -Milliseconds 450
+            Assert-Visible 'Talk actions'
+            $null=Find-Control 'Slide 20 / 96'
+            Invoke-Control 'Slide tools and navigation'
+            Capture-Review 'reader-tools'
+            Invoke-Control 'Zoom in'
+            Start-Sleep -Milliseconds 350
+            $null=Find-Control 'Slide 20 / 96'
+            Invoke-Control 'Fit'
+            Start-Sleep -Milliseconds 350
+            $null=Find-Control 'Slide 20 / 96'
+            Write-Output 'PASS wrapped navigation, zoom and Fit on slide 20.'
+        }
+        if($KeyboardNavigator){Tab-To 'Show only annotated slides';Send-TestKey ' '}
+        else {Invoke-Control 'Show only annotated slides'}
+        $marks=Find-Control 'SlideNumbers' -ById
+        $last=$marks.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Slide 96, annotated'))
+        if(!$last){throw 'Last annotated slide is missing.'}
+        if($KeyboardNavigator){
+            # Tab onto the selected item within this list, then activate the second annotation.
+            for($i=0;$i -lt 100;$i++){
+                $focus=[System.Windows.Automation.AutomationElement]::FocusedElement
+                if($marks.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) -contains $focus){break}
+                Send-TestKey '{TAB}'
+            }
+            Send-TestKey '{RIGHT}'
+            Send-TestKey ' '
+        } else {Invoke-Element $last}
+        $roll=(Find-Control 'SlideRoll' -ById).GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        for($i=0;$i -lt 50 -and $roll.Current.VerticalScrollPercent -lt 99;$i++){Start-Sleep -Milliseconds 100}
+        if($roll.Current.VerticalScrollPercent -lt 99){throw 'The animated jump did not reach the final slide.'}
+        $null=Find-Control 'Slide 96 / 96'
+        Capture-Review 'long-deck-last-slide'
+        foreach($name in 'Pen','Text','Eraser','Pan','Pen color','Pen thickness'){Assert-Visible $name}
+        if($KeyboardNavigator){Tab-To 'Back to agenda';Send-TestKey '{ENTER}'} else {Invoke-Control 'Back to agenda'}
+        $null=Find-Control 'Tracking workshop'
+        if($LongNavigator){
+            $cancelled=$listener.AcceptTcpClientAsync()
+            Invoke-Control 'Choose slide deck for Tracking workshop'
+            Invoke-Control 'Supplementary slides'
+            if(!$cancelled.Wait(5000)){throw 'Cancellation fixture did not start.'}
+            try {
+                $null=Find-Control 'OperationActivity' -ById
+                Invoke-Control 'Cancel operation'
+                $null=Find-Control 'Operation canceled.'
+                $null=Find-Control 'Tracking workshop'
+            } finally {$cancelled.Result.Dispose()}
+            $accept=$listener.AcceptTcpClientAsync()
+            Invoke-Control 'Choose slide deck for Tracking workshop'
+            Invoke-Control 'Supplementary slides'
+            if(!$accept.Wait(5000)){throw 'The selected deck did not start downloading.'}
+            $client=$accept.Result
+            try {
+                $notice=Find-Control 'OperationActivity' -ById
+                if($notice.Current.IsOffscreen -or $notice.Current.Name -notmatch 'Supplementary slides'){throw 'Missing visible slide download notice.'}
+                Capture-Review 'download-feedback'
+                $stream=$client.GetStream()
+                $stream.ReadTimeout=5000
+                $request=[IO.StreamReader]::new($stream)
+                while($request.ReadLine()){} # Consume the request headers before closing the connection.
+                $pdf=[IO.File]::ReadAllBytes("$PSScriptRoot/Fixtures/multi-page.pdf")
+                $reply=[Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/pdf`r`nContent-Length: $($pdf.Length)`r`nConnection: close`r`n`r`n")
+                $stream.Write($reply)
+                $stream.Write($pdf)
+            } finally {$client.Dispose()}
+            $null=Find-Control 'Slide 1 / 3'
+            $null=Find-Control 'No annotated slides yet.'
+            Invoke-Control 'Choose slide deck for Tracking workshop'
+            Invoke-Control 'Conference slides'
+            $null=Find-Control 'Slide 96 / 96'
+            Write-Output 'PASS deck switching from agenda and reader, delayed download feedback, and saved reading position.'
+        }
+        Write-Output 'PASS navigation to the last annotated slide in a 96-page deck and return to agenda.'
+        return
+    }
     if($Digitizer){
         Open-Deck
         Set-TestSize 980 760
@@ -141,19 +291,27 @@ try {
         $x=[int]($bounds.Left+$bounds.Width*.37)
         $y=[int]($bounds.Top+$bounds.Height*.65)
         $checkHover=[Action]{
-            $shortcut=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Ctrl+Z',[System.Windows.Automation.PropertyConditionFlags]::IgnoreCase)
+            $shortcut=[System.Windows.Automation.OrCondition]::new(
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Ctrl+Z',[System.Windows.Automation.PropertyConditionFlags]::IgnoreCase),
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Alt+L',[System.Windows.Automation.PropertyConditionFlags]::IgnoreCase))
             $owner=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ProcessIdProperty,$proc.Id)
             $timer=[Diagnostics.Stopwatch]::StartNew()
             while($timer.ElapsedMilliseconds -lt 2500){
                 $windows=[System.Windows.Automation.AutomationElement]::RootElement.FindAll([System.Windows.Automation.TreeScope]::Children,$owner)
                 foreach($w in $windows){
                     if($w.FindFirst([System.Windows.Automation.TreeScope]::Subtree,$shortcut)){
-                        throw 'Ctrl+Z appeared over the slide while the pen hovered after writing.'
+                        throw 'A pane or window shortcut tooltip appeared over the slide.'
                     }
                 }
                 Start-Sleep -Milliseconds 100
             }
         }
+        Add-Type -AssemblyName System.Windows.Forms
+        $previousCursor=[System.Windows.Forms.Cursor]::Position
+        try {
+            [System.Windows.Forms.Cursor]::Position=[Drawing.Point]::new($x,$y)
+            $checkHover.Invoke()
+        } finally {[System.Windows.Forms.Cursor]::Position=$previousCursor}
         [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$true,$checkHover)
         if([Math]::Abs($scroll.Current.VerticalScrollPercent-$pos) -gt .2){throw 'The pen scrolled the slide.'}
         [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$false)
@@ -267,7 +425,9 @@ try {
     Set-TestSize 1440 880
     if($PublicConference){
         (Find-Control 'Conference or agenda URL').GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue($PublicConference.AbsoluteUri)
-        Invoke-Control 'Open event'
+        $open=Find-Control 'Open event'
+        for($i=0;$i -lt 30 -and !$open.Current.IsEnabled;$i++){Start-Sleep -Milliseconds 100}
+        Invoke-Element $open
         $agenda=$null
         for($i=0;$i -lt 10 -and !$agenda;$i++){
             try {$agenda=Find-Control 'Conference day'} catch {if($i -eq 9){throw}}
@@ -313,13 +473,15 @@ try {
         return
     }
     Capture-Review 'library'
-    Invoke-Control 'Open agenda'
+    Invoke-Control 'Open agenda for Native test conference'
     $null=Find-Control 'Tracking workshop'
     Capture-Review 'conference-wide'
     Invoke-Control 'Bookmark Tracking workshop'
     $null=Find-Control 'Remove bookmark for Tracking workshop'
     Set-TestSize 740 800
     Assert-Visible 'Actions for Open data for the next run'
+    Assert-Visible 'Computing  ·  Hall A'
+    Assert-Visible '10:00–11:00'
     Capture-Review 'conference-compact'
     Invoke-Control 'Bookmarks'
     $null=Find-Control 'Tracking workshop'
@@ -330,9 +492,10 @@ try {
     $inputBox.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('roundtable')
     $null=Find-Control '1 talk'
     Invoke-Control 'Next-day roundtable'
-    $null=Find-Control 'Conference day'
-    if((Find-Control 'Next day').Current.IsEnabled){throw 'Search did not select the second conference day.'}
-    Invoke-Control 'Previous day'
+    $null=Find-Control 'SlideRoll' -ById
+    Invoke-Control 'Back to search'
+    $null=Find-Control '1 talk'
+    Invoke-Control 'Agenda'
     Invoke-Control 'Next day'
     $null=Find-Control 'Next-day roundtable'
     Invoke-Control 'Previous day'
@@ -342,6 +505,16 @@ try {
         Assert-Visible $name
     }
     Capture-Review 'slides-compact'
+    $all=Find-Control 'SlideNumbers' -ById
+    $number=$all.FindFirst([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Slide 2'))
+    if(!$number){throw 'Missing slide 2 in the persistent navigator.'}
+    Invoke-Element $number
+    $null=Find-Control 'Slide 2 / 3'
+    Invoke-Control 'Show only annotated slides'
+    $null=Find-Control 'No annotated slides yet.'
+    Invoke-Control 'Show only annotated slides'
+    Invoke-Control 'Previous page'
+    $null=Find-Control 'Slide 1 / 3'
     $roll=Find-Control 'SlideRoll' -ById
     $viewBefore=$roll.Current.BoundingRectangle
     $scrollPattern=$roll.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
@@ -382,6 +555,8 @@ try {
     $null=Find-Control 'Slide 1 / 3'
     Invoke-Control 'Pen color'
     Invoke-Control 'Red'
+    Invoke-Control 'Pen thickness'
+    Invoke-Control '4 px'
     Write-Output 'PASS conference days, inline bookmarks, compact controls, active PDF hotspot and palette.'
     $el=Find-Control 'SlidePage1' -ById
     $r=$el.Current.BoundingRectangle
@@ -391,8 +566,10 @@ try {
     } else {
         Invoke-Control 'Text'
         $placement=Find-Control 'Place text on page 1'
+        Assert-Visible 'Text note color'
+        for($i=0;$i -lt 30 -and $placement.Current.BoundingRectangle.IsEmpty;$i++){Start-Sleep -Milliseconds 100}
         $surface=$placement.Current.BoundingRectangle
-        if([Math]::Abs($surface.Width - $r.Width) -gt 2 -or [Math]::Abs($surface.Height - $r.Height) -gt 2){throw "Text placement does not cover the page ($surface versus $r)."}
+        if($surface.IsEmpty -or [Math]::Abs($surface.Width - $r.Width) -gt 2 -or [Math]::Abs($surface.Height - $r.Height) -gt 2){throw "Text placement does not cover the page ($surface versus $r)."}
         Invoke-Element $placement
         $editor=Find-Control 'Note text on page 1'
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('Native export acceptance')
@@ -411,7 +588,10 @@ try {
         (Find-Control 'Pen').SetFocus()
         Invoke-Control 'Undo'
         Invoke-Control 'Redo'
+        $null=Find-Control 'Slide 1, annotated'
+        Invoke-Control 'Show only annotated slides'
         Invoke-Control 'Delete note on page 1'
+        $null=Find-Control 'No annotated slides yet.'
         Invoke-Control 'Undo'
     }
     Start-Sleep -Milliseconds 300
@@ -419,6 +599,24 @@ try {
     Close-TestWindow
     Open-TestWindow
     Open-Deck
+    if(!$Pointer){
+        $filter=Find-Control 'Show only annotated slides'
+        if($filter.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'Annotated only was lost on restart.'}
+        Invoke-Control 'Back to agenda'
+        Invoke-Control 'Open data for the next run'
+        Invoke-Control 'Page 1 / 1'
+        $filter=Find-Control 'List only annotated pages'
+        if($filter.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'The second talk did not inherit Annotated only.'}
+        Invoke-Element $filter
+        Add-Type -AssemblyName System.Windows.Forms
+        [Microsoft.VisualBasic.Interaction]::AppActivate($proc.Id)
+        if([SmokePointer]::GetForegroundWindow() -ne $proc.MainWindowHandle){throw 'The test window lost focus.'}
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        Invoke-Control 'Back to agenda'
+        Invoke-Control 'Tracking workshop'
+        $filter=Find-Control 'Show only annotated slides'
+        if($filter.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){throw 'Turning off Annotated only did not carry back to the first talk.'}
+    }
     Export-TestTalk -Cancel
     $markdown=Export-TestTalk
     if($markdown -notmatch '### Slide 1' -or $markdown -notmatch 'data:image/png;base64,iVBOR' -or $markdown -match '### Slide 2'){throw 'Unexpected Markdown content.'}
@@ -474,6 +672,8 @@ try {
     $null=Find-Control 'Conference day'
     Invoke-Control 'Settings'
     $null=Find-Control 'Edit color 1, Black'
+    $selection=(Find-Control 'Settings').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
+    if(!$selection.Current.IsSelected){throw 'Settings is open but its navigation item is not selected.'}
     Capture-Review 'settings'
     Write-Output 'PASS automatic notebook growth on two pages, restart, reference slide and combined export.'
 } finally {if($listener){$listener.Stop()};Close-TestWindow;Write-Output "Test data: $env:INDICOINK_NATIVE_DATA"}

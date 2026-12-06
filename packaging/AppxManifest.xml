@@ -3,8 +3,8 @@
  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
  IgnorableNamespaces="uap rescap">
-  <Identity Name="IndicoInk.Native.Preview" Publisher="CN=IndicoInk, OID.2.25.311729368913984317654407730594956997722=1" Version="0.1.0.0" ProcessorArchitecture="x64"/>
-  <Properties><DisplayName>IndicoInk Native</DisplayName><PublisherDisplayName>IndicoInk</PublisherDisplayName><Logo>Brand\Store.png</Logo></Properties>
+  <Identity Name="IndicoInk.Native.Preview" Publisher="CN=IndicoInk" Version="0.1.0.0" ProcessorArchitecture="x64"/>
+  <Properties><DisplayName>IndicoInk Native</DisplayName><PublisherDisplayName>IndicoInk</PublisherDisplayName><Logo>Brand\PackageLogo.png</Logo></Properties>
   <Dependencies><TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.19041.0" MaxVersionTested="10.0.26100.0"/></Dependencies>
   <Resources><Resource Language="en-US"/></Resources>
   <Applications><Application Id="App" Executable="IndicoInk.exe" EntryPoint="Windows.FullTrustApplication">

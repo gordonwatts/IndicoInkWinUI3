@@ -60,6 +60,14 @@ internal static class Artwork
         return polygon;
     }
 
+    public static Color NotePaper(Color ink)
+    {
+        // Keep neutral ink on traditional cream paper. Mix colored ink into white.
+        if (ink.R == ink.G && ink.G == ink.B && ink.R < 64 || ink.ToArgb() == Color.FromArgb(32, 33, 36).ToArgb())
+            return Color.FloralWhite;
+        return Color.FromArgb((3 * 255 + ink.R) / 4, (3 * 255 + ink.G) / 4, (3 * 255 + ink.B) / 4);
+    }
+
     public static void Paint(Graphics gfx, Mark m, int w, int h)
     {
         if (m.Points.Count == 0)
@@ -77,13 +85,11 @@ internal static class Artwork
             var height = Math.Min(h, (float)Math.Ceiling(textSize.Height) + 2 * padding);
             var x = Math.Clamp(p.X * w, 0, w - width);
             var y = Math.Clamp(p.Y * h, 0, h - height);
-            var color = brush.Color;
-            var lightText = .299 * color.R + .587 * color.G + .114 * color.B > 180;
-            using var backing = new SolidBrush(Color.FromArgb(245, lightText ? Color.DarkSlateGray : Color.White));
+            using var backing = new SolidBrush(NotePaper(brush.Color));
             using var outline = new Pen(Color.DimGray, Math.Max(1, w / 800f));
             gfx.FillRectangle(backing, x, y, width, height);
             gfx.DrawRectangle(outline, x, y, width, height);
-            gfx.DrawString(m.Text, font, brush, new RectangleF(x + padding, y + padding,
+            gfx.DrawString(m.Text, font, Brushes.Black, new RectangleF(x + padding, y + padding,
                 innerWidth, Math.Max(1, height - padding)), format);
         }
         else

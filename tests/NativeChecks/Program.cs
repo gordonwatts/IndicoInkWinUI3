@@ -106,6 +106,14 @@ internal static class Program
                 throw new Exception("Both lines should be legible on the dark slide.");
         }
         Console.WriteLine("PASS exported multiline note contrast and placement at the page edge.");
+        using (var sheet = new Bitmap(400, 200))
+        using (var gfx = Graphics.FromImage(sheet))
+        {
+            Artwork.Paint(gfx, new("green", "#107c10", 1, [new(0, 0)], "Note", .4f), 400, 200);
+            var paper = sheet.GetPixel(150, 5);
+            if (paper.G <= paper.R + 20 || paper.G <= paper.B + 20 || paper.R < 175)
+                throw new Exception("Expected a pale green background for the green note.");
+        }
         // The API takes a logical render width. Exercise physical rasters from
         // both standard and scaled displays with a mark directly on a PDF target.
         foreach (var rasterWidth in new[] { 1600, 2000, 2400 })

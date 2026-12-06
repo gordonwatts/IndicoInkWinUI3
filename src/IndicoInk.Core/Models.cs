@@ -131,7 +131,8 @@ public record ViewState(
     float Zoom = 1,
     double Offset = 0,
     double Left = 0,
-    int Pages = 1
+    int Pages = 1,
+    double? PageOffsetFraction = null
 );
 
 public record NotePage(int Page, List<Mark> Marks);
@@ -142,6 +143,7 @@ public record Preferences
     ["#111111", "#d13438", "#ca5010", "#107c10", "#0078d4", "#ffffff"];
     public int ColorIndex { get; init; }
     public float Thickness { get; init; } = 2;
+    public bool AnnotatedOnly { get; init; }
     public string Endpoint { get; init; } = "https://api.openai.com/v1";
     public string Model { get; init; } = "gpt-5.6-sol";
     public string Effort { get; init; } = "medium";

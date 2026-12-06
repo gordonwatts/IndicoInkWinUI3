@@ -30,7 +30,8 @@ internal sealed class Slides(Library library, Network network)
         if (File.Exists(path))
             return path;
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temp = path + "." + Guid.NewGuid().ToString("N");
+        // The Windows PDF loader must also open the staging file under long cache paths.
+        var temp = Path.Combine(Path.GetDirectoryName(path)!, Guid.NewGuid().ToString("N"));
         var input =
             temp
             + (

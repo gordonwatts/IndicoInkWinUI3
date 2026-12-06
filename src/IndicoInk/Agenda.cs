@@ -63,7 +63,7 @@ public sealed partial class MainWindow
         foreach (var date in days)
         {
             var label = DateOnly.TryParseExact(date, "yyyy-MM-dd", out var parsed)
-                ? parsed.ToString("ddd, MMM d") : date;
+                ? parsed.ToString("dddd, MMM d, yyyy") : date;
             dates.Items.Add(new ComboBoxItem { Content = label, Tag = date });
         }
         dates.SelectedIndex = days.IndexOf(day);
@@ -130,7 +130,7 @@ public sealed partial class MainWindow
                 var slideCount = t.Materials.Count(m => m.IsSlide);
                 var card = Btn(t.Title, () =>
                 {
-                    if (name != "Agenda") { Reveal(t); return; }
+                    if (name is "Bookmarks" or "Annotated") { Reveal(t); return; }
                     if (linked) { OpenLinkedAgenda(t, false); return; }
                     var material = DefaultDeck(t);
                     if (material == null && t.Materials.Count > 0) Details(t);
@@ -142,29 +142,27 @@ public sealed partial class MainWindow
                 var when = name == "Agenda" ? time : t.Day + "  " + time;
                 var lines = Column();
                 lines.Spacing = 2;
-                var meta = string.Join("  ·  ", new[] { when, t.Speaker, name == "Agenda" ? t.Room : "" }.Where(x => x.Length > 0));
-                if (meta.Length > 0) lines.Children.Add(Caption(meta));
+                if (when.Trim().Length > 0) lines.Children.Add(Label(when, 16));
                 var heading = Label(t.Title, 15);
                 heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
                 lines.Children.Add(heading);
                 var facts = new List<string>();
-                if (name != "Agenda")
-                    facts.AddRange(new[] { t.Session, t.Room }.Where(x => x.Length > 0));
+                facts.AddRange(new[] { t.Speaker, t.Room, name == "Agenda" ? "" : t.Session }.Where(x => x.Length > 0));
                 if (linked) facts.Add("Linked agenda");
-                else if (slideCount > 0) facts.Add(slideCount == 1 ? "Slides" : $"{slideCount} decks");
-                else if (t.Materials.Count > 0) facts.Add("Materials");
+                else if (slideCount == 1) facts.Add("Slides");
+                else if (slideCount > 1 && name != "Agenda") facts.Add($"{slideCount} decks");
+                else if (slideCount == 0 && t.Materials.Count > 0) facts.Add("Materials");
                 if (counts.TryGetValue(t.Id, out var notes))
                     facts.Add(notes == 1 ? "1 annotated page" : $"{notes} annotated pages");
                 if (t.Archived) facts.Add("Removed upstream");
                 if (facts.Count > 0) lines.Children.Add(Caption(string.Join("  ·  ", facts)));
                 card.Content = lines;
-                card.Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent);
-                card.BorderThickness = new Thickness(0);
+                card.Style = UiStyle("SubtleButtonStyle");
                 card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 card.HorizontalAlignment = HorizontalAlignment.Stretch;
                 card.Padding = new Thickness(8, 4, 4, 4);
                 Named(card, t.Title);
-                var primary = name != "Agenda" ? "Show on agenda" : linked ? "Open linked agenda"
+                var primary = name is "Bookmarks" or "Annotated" ? "Show on agenda" : linked ? "Open linked agenda"
                     : slideCount > 0 ? "Open slides" : t.Materials.Count > 0 ? "Open materials" : "Open notebook";
                 ToolTipService.SetToolTip(card, primary);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(card, primary);
@@ -203,13 +201,16 @@ public sealed partial class MainWindow
                 g.Children.Add(card);
                 Grid.SetColumn(actions, 1);
                 g.Children.Add(actions);
-                return new Border
+                if (name == "Agenda" && !linked && slideCount > 1)
                 {
-                    Child = g, Padding = new Thickness(2), CornerRadius = new CornerRadius(5),
-                    Background = (Brush)Application.Current.Resources["CardBackgroundFillColorDefaultBrush"],
-                    BorderBrush = (Brush)Application.Current.Resources["CardStrokeColorDefaultBrush"],
-                    BorderThickness = new Thickness(1),
-                };
+                    g.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                    g.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                    var picker = DeckPicker(t, DefaultDeck(t), $"{slideCount} slide decks");
+                    Grid.SetRow(picker, 1);
+                    Grid.SetColumnSpan(picker, 2);
+                    g.Children.Add(picker);
+                }
+                return Surface(g, 4);
             }
             if (name != "Agenda")
             {
@@ -278,6 +279,15 @@ public sealed partial class MainWindow
                 var parallel = sorted.GetRange(first, i - first);
                 var row = new Grid { ColumnSpacing = 8, RowSpacing = 4 };
                 var times = parallel.SelectMany(g => g.Talks).Select(t => t.Start).Distinct().Order().ToList();
+                var clockLabels = times.Select((start, index) =>
+                {
+                    var clock = Label(start.Length >= 16 ? start[11..16] : "", 16);
+                    clock.VerticalAlignment = VerticalAlignment.Top;
+                    clock.Margin = new Thickness(0, 8, 4, 0);
+                    Grid.SetRow(clock, index + 1);
+                    row.Children.Add(clock);
+                    return clock;
+                }).ToList();
                 var headings = new List<TextBlock>();
                 var cells = new List<(int Track, int Time, StackPanel Panel, TextBlock Context)>();
                 foreach (var (group, track) in parallel.Select((g, n) => (g, n)))
@@ -303,11 +313,13 @@ public sealed partial class MainWindow
                 bool? wasCompact = null;
                 void Fit(double width)
                 {
-                    bool compact = parallel.Count > 1 && width < parallel.Count * 300;
+                    bool compact = width < 72 + parallel.Count * 300;
                     if (wasCompact == compact) return;
                     wasCompact = compact;
                     row.RowDefinitions.Clear();
                     row.ColumnDefinitions.Clear();
+                    if (!compact) row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                    foreach (var clock in clockLabels) clock.Visibility = compact ? Visibility.Collapsed : Visibility.Visible;
                     for (int n = 0; n < (compact ? 1 : parallel.Count); n++)
                         row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
                     for (int n = 0; n < (compact ? cells.Count : times.Count + 1); n++)
@@ -315,12 +327,12 @@ public sealed partial class MainWindow
                     for (int n = 0; n < headings.Count; n++)
                     {
                         headings[n].Visibility = compact || headings[n].Text.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
-                        Grid.SetColumn(headings[n], compact ? 0 : n);
+                        Grid.SetColumn(headings[n], compact ? 0 : n + 1);
                     }
                     int nextRow = 0;
                     foreach (var cell in cells.OrderBy(c => c.Time).ThenBy(c => c.Track))
                     {
-                        Grid.SetColumn(cell.Panel, compact ? 0 : cell.Track);
+                        Grid.SetColumn(cell.Panel, compact ? 0 : cell.Track + 1);
                         Grid.SetRow(cell.Panel, compact ? nextRow++ : cell.Time + 1);
                         cell.Context.Visibility = compact && cell.Context.Text.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
                     }
@@ -425,7 +437,8 @@ public sealed partial class MainWindow
     {
         if (t.LinkedAgenda.Length > 0)
         {
-            if (inApp) OpenAddress(t.LinkedAgenda); else Run(_ => Launch(t.LinkedAgenda));
+            if (inApp) Run(ct => LoadAddress(t.LinkedAgenda, false, ct), "Opening linked agenda…");
+            else Run(_ => Launch(t.LinkedAgenda), "Opening linked agenda…");
             return;
         }
         var parent = Links.Event(conference!.Url);
@@ -445,7 +458,26 @@ public sealed partial class MainWindow
                 return;
             }
             if (inApp) await LoadAddress(link, false, ct); else await Launch(link);
-        });
+        }, "Opening linked agenda…");
+    }
+
+    internal DropDownButton DeckPicker(Talk talk, Material? selected, string caption)
+    {
+        var menu = new MenuFlyout();
+        foreach (var deck in talk.Materials.Where(m => m.IsSlide))
+        {
+            var option = new RadioMenuFlyoutItem { Text = deck.ToString(), IsChecked = selected?.Url == deck.Url };
+            option.Click += (_, _) =>
+            {
+                if (viewer?.Book.Deck != deck.Url || viewer.Talk.Id != talk.Id) SwitchWorkspace(talk, deck);
+            };
+            menu.Items.Add(option);
+        }
+        return Named(new DropDownButton
+        {
+            Content = new TextBlock { Text = caption, TextTrimming = TextTrimming.CharacterEllipsis },
+            Flyout = menu, HorizontalAlignment = HorizontalAlignment.Left,
+        }, "Choose slide deck for " + talk.Title);
     }
 
     internal Material? DefaultDeck(Talk t)
@@ -497,7 +529,7 @@ public sealed partial class MainWindow
                 m.ToString()
                 + (m.Url == selected ? "   ·   Selected" : "")
                 + (File.Exists(Db.CachePath(b)) ? "   ·   Available offline" : "");
-            panel.Children.Add(Label(description, 16));
+            var materialHeading = Label(description, 16);
             var actions = Tools();
             if (m.IsSlide)
                 actions.Children.Add(Btn("Open slides", () => Run(ct => OpenWorkspace(t, m, ct))));
@@ -509,7 +541,7 @@ public sealed partial class MainWindow
                 );
             actions.Children.Add(Btn("Open URL", () => Run(_ => Launch(m.Url))));
             actions.Children.Add(Btn("Copy URL", () => Copy(m.Url)));
-            panel.Children.Add(actions);
+            panel.Children.Add(Surface(Column(materialHeading, actions), 12));
         }
         if (!t.Materials.Any(m => m.IsSlide))
             panel.Children.Add(Label("No slide deck is attached. Use the notebook for this talk."));
@@ -521,7 +553,7 @@ public sealed partial class MainWindow
         var current = Db.CachePath(book);
         if (!File.Exists(current))
             return;
-        var candidate = current + "." + Guid.NewGuid().ToString("N") + ".pdf";
+        var candidate = Path.Combine(Path.GetDirectoryName(current)!, Guid.NewGuid().ToString("N") + ".pdf");
         try
         {
             Report("Checking " + m.Title + "…");
@@ -606,7 +638,7 @@ public sealed partial class MainWindow
         string? path = null;
         if (material != null)
         {
-            Report("Preparing " + material.Title + "…");
+            Report((File.Exists(Db.CachePath(b)) ? "Opening " : "Downloading ") + material.Title + "…");
             var progress = new Progress<long>(n =>
                 Report($"Downloading {material.Title} · {n / 1048576.0:F1} MB")
             );
@@ -619,32 +651,34 @@ public sealed partial class MainWindow
                         ((IProgress<long>)progress).Report(n);
                     }
                 }));
-            Db.Select(b);
         }
         ct.ThrowIfCancellationRequested();
         if (navigationVersion != version) return;
-        viewer?.Dispose();
         var next = new Workspace(this, b, t, material, path);
-        viewer = next;
         try
         {
             await next.Initialize();
+            ct.ThrowIfCancellationRequested();
         }
         catch
         {
             next.Dispose();
-            viewer = null;
             throw;
         }
-        if (navigationVersion != version || viewer != next)
+        if (navigationVersion != version)
         {
             next.Dispose();
             return;
         }
+        viewer?.Dispose();
+        viewer = next;
+        if (material != null) Db.Select(b);
         talk = t;
-        nav.IsPaneVisible = false;
-        title.Visibility = Visibility.Collapsed;
-        body.Content = next.Root;
+        if (reader.Children.Count > 1) reader.Children.RemoveAt(0);
+        reader.Children.Insert(0, next.Root);
+        nav.Visibility = Visibility.Collapsed;
+        reader.Visibility = Visibility.Visible;
+        UpdateReaderPresentation();
         Report("");
     }
 
@@ -656,18 +690,18 @@ public sealed partial class MainWindow
             await OpenWorkspace(source.Talk, null, ct);
     });
 
-    internal void BackToAgenda()
-    {
-        Show("Agenda");
-    }
+    internal string ReaderBackLabel => section == "Search" ? "Back to search" : "Back to agenda";
 
-    internal void SwitchWorkspace(Talk t, Material? m) => Run(ct => OpenWorkspace(t, m, ct));
+    internal void BackToAgenda() => Show(section == "Search" ? "Search" : "Agenda");
+
+    internal void SwitchWorkspace(Talk t, Material? m) => Run(ct => OpenWorkspace(t, m, ct),
+        m == null ? "Opening notebook…" : "Opening " + m.Title + "…");
 
     internal void ExportTalk(Talk t) => Run(ct => Export(t, ct));
 
     private FrameworkElement SettingsPage()
     {
-        var p = Column(
+        var local = Column(
             Label("Local data", 20),
             Label(Db.Folder),
             Btn("Open data folder", () =>
@@ -677,7 +711,7 @@ public sealed partial class MainWindow
                 })
             )
         );
-        p.Children.Add(
+        local.Children.Add(
             Btn("Import from Electron", () =>
                 Run(async ct =>
                 {
@@ -715,8 +749,8 @@ public sealed partial class MainWindow
             Prefs = Prefs with { Logging = logging.IsOn };
             SavePrefs();
         };
-        p.Children.Add(logging);
-        p.Children.Add(Label("Pen palette", 20));
+        local.Children.Add(logging);
+        var p = Column(Surface(local, 12));
         var palette = Tools();
         for (var i = 0; i < Prefs.Colors.Length; i++)
         {
@@ -740,7 +774,7 @@ public sealed partial class MainWindow
             };
             palette.Children.Add(button);
         }
-        p.Children.Add(palette);
+        p.Children.Add(Surface(Column(Label("Pen palette", 20), palette), 12));
         var keys = Column();
         p.Children.Add(new Expander { Header = "Indico API keys", Content = keys,
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });

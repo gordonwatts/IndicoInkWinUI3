@@ -1,0 +1,32 @@
+name: Sign Windows release
+on:
+  release:
+    types: [published]
+permissions:
+  contents: read
+jobs:
+  release:
+    runs-on: windows-2025
+    environment: windows-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: 10.0.x
+      - run: dotnet run --project tests/CoreChecks -c Release
+      - run: dotnet run --project tests/NativeChecks -c Release
+      - run: ./scripts/Package.ps1
+      - run: ./scripts/PackageRelease.ps1
+      - name: Sign and verify the installer
+        env:
+          SIGNING_CREDENTIAL: ${{ secrets.WINDOWS_SIGNING_CREDENTIAL }}
+        run: ./scripts/SignRelease.ps1
+      - name: Attach verified installer and public certificate
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$env:RELEASE_TAG" artifacts/IndicoInk-Native-x64.msix packaging/IndicoInk.cer artifacts/IndicoInk-Windows-x64.zip --clobber

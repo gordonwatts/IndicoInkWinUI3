@@ -138,6 +138,7 @@ public static class SmokePointer
         var buffer = new System.Text.StringBuilder(512);
         SendMessage(edit, 13, new IntPtr(buffer.Capacity), buffer);
         var name = buffer.ToString();
+        if (name.Length == 0) return false; // The edit can appear before the shell populates it.
         if (name != expected && name != System.IO.Path.GetFileNameWithoutExtension(expected))
             throw new InvalidOperationException("Save dialog suggested '" + name + "', expected '" + expected + "'.");
         int command = cancel ? 2 : 1;

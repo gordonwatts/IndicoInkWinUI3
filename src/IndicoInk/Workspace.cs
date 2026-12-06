@@ -22,7 +22,8 @@ internal sealed partial class Workspace : IDisposable
     private readonly int? referenceStart;
     private Workspace? referenceEditor;
     private Action<int>? pageChanged;
-    private Action? syncPen;
+    private Action? syncPreferences;
+    private readonly DropDownButton colors = new();
     private PdfDocument? pdf;
     private UglyToad.PdfPig.PdfDocument? links;
     private readonly List<SlidePage> pages = [];
@@ -61,6 +62,18 @@ internal sealed partial class Workspace : IDisposable
         IsItemClickEnabled = true, SelectionMode = ListViewSelectionMode.None, MaxHeight = 220, MinWidth = 180,
     };
     private readonly Flyout pageMenu = new();
+    private ListView? slideList;
+    private Grid? toolbarSlot;
+    private FrameworkElement? readerHeading;
+    private Action<bool>? placeDrawingTools;
+    private Visibility previousTools;
+    private bool fullscreen;
+    private readonly TextBlock emptySlides = Caption("No annotated slides yet.");
+    private Action? dismissTools;
+    private double PageStart => toolbarSlot is { Visibility: Visibility.Visible }
+        ? toolbarSlot.ActualHeight + roll.Spacing : 0;
+    private int[] listedSlides = [];
+    private bool syncingNavigator;
     private sealed record PageChoice(int Number, bool Annotated)
     {
         public override string ToString() => Annotated ? $"{Number}  ·  Annotated" : Number.ToString();
@@ -99,13 +112,15 @@ internal sealed partial class Workspace : IDisposable
             pdf = await Slides.Open(path);
         int n = pdf == null ? Math.Max(saved.Pages, annotated.DefaultIfEmpty(0).Max() + 1) : (int)pdf.PageCount;
         for (int i = 1; i <= n; i++)
+        {
             Append(i);
+            if (i % 32 == 0) await Task.Yield();
+        }
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroll, "SlideRoll");
         scroll.Content = roll;
         scroll.Background = (Brush)Application.Current.Resources["SystemControlBackgroundChromeMediumLowBrush"];
         count.Text = "/ " + n;
         jump.Maximum = n;
-        var colors = new DropDownButton { Content = Swatch(Color) };
         var palette = new MenuFlyout();
         colors.Flyout = palette;
         for (var i = 0; i < Host.Prefs.Colors.Length; i++)
@@ -125,9 +140,16 @@ internal sealed partial class Workspace : IDisposable
             };
             palette.Items.Add(choice);
         }
-        ToolTipService.SetToolTip(colors, "Pen color · " + ColorName(Color));
-        var width = new NumberBox
+        var thicknessMenu = new Flyout();
+        var width = Named(new DropDownButton { Flyout = thicknessMenu }, "Pen thickness");
+        FrameworkElement StrokeSample(float size) => new Microsoft.UI.Xaml.Shapes.Rectangle
         {
+            Width = 20, Height = size, RadiusX = size / 2, RadiusY = size / 2,
+            Fill = (Brush)Application.Current.Resources["TextFillColorPrimaryBrush"], VerticalAlignment = VerticalAlignment.Center,
+        };
+        var customWidth = new NumberBox
+        {
+            Header = "Custom thickness",
             Minimum = .5,
             Maximum = 16,
             Value = Thickness,
@@ -135,10 +157,24 @@ internal sealed partial class Workspace : IDisposable
             Width = 95,
             SpinButtonPlacementMode = NumberBoxSpinButtonPlacementMode.Compact,
         };
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(width, "Pen thickness");
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(colors, "Pen color");
+        var widths = Column();
+        widths.Spacing = 0;
+        var presets = new Dictionary<float, RadioButton>();
+        foreach (float size in new float[] { .5f, 1, 2, 4, 8, 16 })
+        {
+            var preset = Named(new RadioButton { Content = Row(StrokeSample(size), Label($"{size:g} px")) }, $"{size:g} px");
+            preset.Click += (_, _) =>
+            {
+                customWidth.Value = size;
+                thicknessMenu.Hide();
+            };
+            presets.Add(size, preset);
+            widths.Children.Add(preset);
+        }
+        widths.Children.Add(customWidth);
+        thicknessMenu.Content = widths;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(jump, "Page number");
-        width.ValueChanged += (_, e) =>
+        customWidth.ValueChanged += (_, e) =>
         {
             if (double.IsFinite(e.NewValue) && (float)e.NewValue != Thickness)
             {
@@ -146,27 +182,38 @@ internal sealed partial class Workspace : IDisposable
                 Host.SavePrefs();
             }
         };
-        syncPen = () =>
+        bool? displayedFilter = null;
+        syncPreferences = () =>
         {
             colors.Content = Swatch(Color);
-            ToolTipService.SetToolTip(colors, "Pen color · " + ColorName(Color));
-            width.Value = Thickness;
+            UpdateColorLabel();
+            width.Content = StrokeSample(Thickness);
+            ToolTipService.SetToolTip(width, $"Pen thickness · {Thickness:g} px");
+            customWidth.Value = Thickness;
+            foreach (var (size, preset) in presets) preset.IsChecked = size == Thickness;
             for (int i = 0; i < palette.Items.Count; i++)
                 ((ToggleMenuFlyoutItem)palette.Items[i]).IsChecked = i == Host.Prefs.ColorIndex;
+            if (displayedFilter != Host.Prefs.AnnotatedOnly)
+            {
+                displayedFilter = onlyMarked.IsChecked = Host.Prefs.AnnotatedOnly;
+                SyncNavigator(true);
+                if (pageMenu.IsOpen) ListPages();
+            }
         };
-        Host.PreferencesChanged += syncPen;
+        Host.PreferencesChanged += syncPreferences;
+        syncPreferences();
         Marked();
         pageList.ItemClick += (_, e) =>
         {
             var choice = (PageChoice)e.ClickedItem;
             pageMenu.Hide();
-            Go(choice.Number);
+            Go(choice.Number, animate: true);
         };
         pageMenu.Opening += (_, _) => ListPages();
         jump.ValueChanged += (_, e) =>
         {
             if (!positionUpdate && double.IsFinite(e.NewValue))
-                Go((int)e.NewValue);
+                Go((int)e.NewValue, animate: true);
         };
         var heading = Label(Talk.Title, 18);
         heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
@@ -177,7 +224,7 @@ internal sealed partial class Workspace : IDisposable
         if (!Book.IsNotebook || Preferred() != null)
             actions.Children.Add(Btn(Book.IsNotebook ? "Open slides" : "Notebook",
                 () => Host.SwitchWorkspace(Talk, Book.IsNotebook ? Preferred() : null)));
-        actions.Children.Add(IconButton(Symbol.Save, "Export talk", () => Host.ExportTalk(Talk)));
+        actions.Children.Add(IconButton(Symbol.Save, "Export annotated slides", () => Host.ExportTalk(Talk)));
         var extra = new List<MenuFlyoutItemBase> { Command("Copy talk URL", () => Host.Copy(Talk.Url)) };
         if (material != null)
             extra.Add(Command("Copy slide URL", () => Host.Copy(material.Url)));
@@ -187,11 +234,13 @@ internal sealed partial class Workspace : IDisposable
         header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         header.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
-        header.Children.Add(IconButton(Symbol.Back, "Back to agenda", Host.BackToAgenda));
+        var back = Row(IconButton(Symbol.Back, Host.ReaderBackLabel, Host.BackToAgenda));
+        header.Children.Add(back);
         Grid.SetColumn(heading, 1);
         if (material != null && Talk.Materials.Count(m => m.IsSlide) > 1)
         {
-            var identity = Column(heading, Caption(material.Title));
+            var selector = Host.DeckPicker(Talk, material, material.Title);
+            var identity = Column(heading, selector);
             identity.Spacing = 0;
             Grid.SetColumn(identity, 1);
             header.Children.Add(identity);
@@ -211,8 +260,12 @@ internal sealed partial class Workspace : IDisposable
             allPages.Click += (_, _) => ApplyBuilds();
             navigation.Children.Add(allPages);
         }
-        onlyMarked.Click += (_, _) => ListPages();
-        navigation.Children.Add(onlyMarked);
+        onlyMarked.Click += (_, _) =>
+        {
+            Host.Prefs = Host.Prefs with { AnnotatedOnly = onlyMarked.IsChecked == true };
+            Host.SavePrefs();
+        };
+        if (Book.IsNotebook || IsReference) navigation.Children.Add(onlyMarked);
         navigation.Children.Add(Named(pageList, "Page navigator"));
         pageMenu.Content = navigation;
         navigate.Flyout = pageMenu;
@@ -232,7 +285,7 @@ internal sealed partial class Workspace : IDisposable
             tools.Children.Add(button);
         }
         tools.Spacing = 2;
-        var pens = Row(Named(colors, "Pen color"), Named(width, "Pen thickness"));
+        var pens = Row(colors, width);
         var edits = Row(undo, redo);
         var paging = Row(IconButton(Symbol.Back, referenceStart == null ? "Previous page" : "Previous reference slide", () => Step(-1)), navigate,
             IconButton(Symbol.Forward, referenceStart == null ? "Next page" : "Next reference slide", () => Step(1)));
@@ -248,11 +301,14 @@ internal sealed partial class Workspace : IDisposable
                 Content = new SymbolIcon(Symbol.Edit),
                 Flyout = toolFlyout = new Flyout { Content = Column(tools, pens, edits, zoom) }
             };
+            bar.Children.Add(Label("Reference slides", 16));
             bar.Children.Add(Named(referenceTools, "Reference slide tools"));
             bar.Children.Add(paging);
         }
-        else
+        else if (Book.IsNotebook)
             foreach (var group in new[] { tools, pens, edits, paging, zoom }) bar.Children.Add(group);
+        else
+            foreach (var group in new[] { edits, paging, zoom }) bar.Children.Add(group);
         void PageLabel() => navigate.Content = $"{(Book.IsNotebook ? "Page" : referenceStart == null ? "Slide" : "Reference")} {current} / {pages.Count}";
         updatePageLabel = PageLabel;
         PageLabel();
@@ -273,9 +329,47 @@ internal sealed partial class Workspace : IDisposable
             linkButton.Click += (_, _) => PageLinks(linkButton, current);
             bar.Children.Add(Named(linkButton, "Page links"));
         }
-        var head = referenceStart != null ? Column(bar) : Book.IsNotebook ? Column(header) : Column(header, bar);
+        var head = referenceStart != null ? Column(Surface(bar, 6)) : Column(header);
+        if (!Book.IsNotebook && !IsReference)
+        {
+            foreach (var (name, glyph) in new[] { ("Pen", "\uE76D"), ("Text", "\uE8D2"), ("Eraser", "\uE75C"), ("Pan", "\uE7C2") })
+            {
+                var button = toolButtons[name];
+                button.Content = new FontIcon { Glyph = glyph, FontSize = 16 };
+                button.Padding = new Thickness(6, 4, 6, 4);
+            }
+            colors.Padding = width.Padding = new Thickness(6, 4, 6, 4);
+            var strip = Surface(Row(tools, pens), 0);
+            strip.Style = UiStyle("ReaderToolsSurface");
+            strip.HorizontalAlignment = HorizontalAlignment.Left;
+            strip.VerticalAlignment = VerticalAlignment.Top;
+            header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Grid.SetColumn(actions, 3);
+            Grid.SetColumn(strip, 2);
+            header.Children.Add(strip);
+            header.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            header.RowDefinitions.Add(new() { Height = GridLength.Auto });
+            header.SizeChanged += (_, e) =>
+            {
+                bool narrow = e.NewSize.Width < 560;
+                Grid.SetColumn(strip, narrow ? 0 : 2);
+                Grid.SetRow(strip, narrow ? 1 : 0);
+                Grid.SetColumnSpan(strip, narrow ? 4 : 1);
+            };
+            var reading = ReadingPane(bar, back);
+            content = reading;
+            placeDrawingTools = full =>
+            {
+                if (full) { header.Children.Remove(strip); reading.Children.Add(strip); }
+                else { reading.Children.Remove(strip); header.Children.Add(strip); }
+            };
+        }
         head.Spacing = 5;
-        Root = Sections(head, content);
+        var layout = Sections(head, content);
+        layout.RowSpacing = 0;
+        head.Margin = new Thickness(3, 1, 3, 1);
+        readerHeading = head;
+        Root = layout;
         // Pane-wide shortcuts stay active without creating a tooltip over the paper.
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         scroll.SizeChanged += (_, _) =>
@@ -302,9 +396,14 @@ internal sealed partial class Workspace : IDisposable
                 Go(target);
             else
             {
-                scroll.ChangeView(saved.Left, saved.Offset, saved.Zoom, true);
-                if (saved.Offset == 0 && saved.Page > 1)
-                    Go(saved.Page);
+                int page = Math.Clamp(saved.Page, 1, pages.Count);
+                var offset = saved.Offset > 0 ? saved.Offset + PageStart * saved.Zoom : 0;
+                if (saved.PageOffsetFraction is double fraction)
+                    offset = (PageTop(page) + fraction * pages[page - 1].Frame.Height) * saved.Zoom;
+                else if (saved.Offset == 0 && page > 1)
+                    offset = PageTop(page) * saved.Zoom;
+                SetCurrent(page);
+                scroll.ChangeView(saved.Left, Math.Max(0, offset), saved.Zoom, true);
             }
             restored = true;
             Queue();
@@ -356,10 +455,18 @@ internal sealed partial class Workspace : IDisposable
         return visible.IsEmpty ? new(0, 0, frame.Width, frame.Height) : visible;
     }
 
+    private void UpdateColorLabel()
+    {
+        var label = Tool switch { "Pen" => "Pen color", "Text" => "Text note color", _ => "Annotation color" };
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(colors, label);
+        ToolTipService.SetToolTip(colors, label + " · " + ColorName(Color));
+    }
+
     private void SelectTool(string name)
     {
         TextPage?.FinishText(true);
         Tool = name;
+        UpdateColorLabel();
         foreach (var (label, button) in toolButtons)
             button.IsChecked = label == name;
         foreach (var page in pages) page.UpdateTool();
@@ -399,9 +506,18 @@ internal sealed partial class Workspace : IDisposable
 
     private void SizePages()
     {
-        var w = Math.Max(160, scroll.ActualWidth - 26);
+        var w = Math.Max(1, scroll.ActualWidth);
+        double? anchor = restored && pages.Count > 0 && pages[0].Frame.Width != w
+            && scroll.VerticalOffset > 0 ? PageFraction() : null;
+        if (toolbarSlot != null) toolbarSlot.Width = w;
         foreach (var p in pages)
             p.Size(w);
+        if (anchor is double fraction)
+        {
+            roll.UpdateLayout();
+            var y = PageTop(current) + fraction * pages[current - 1].Frame.Height;
+            scroll.ChangeView(null, Math.Max(0, y * scroll.ZoomFactor), null, true);
+        }
     }
 
     private void Queue()
@@ -429,7 +545,7 @@ internal sealed partial class Workspace : IDisposable
                 if (viewport <= 0)
                     return;
                 var visible = new List<SlidePage>();
-                double y = 0;
+                double y = PageStart;
                 int nearest = 1;
                 foreach (var p in pages)
                 {
@@ -494,9 +610,10 @@ internal sealed partial class Workspace : IDisposable
                 new(
                     current,
                     scroll.ZoomFactor,
-                    scroll.VerticalOffset,
+                    Math.Max(0, scroll.VerticalOffset - PageStart * scroll.ZoomFactor),
                     scroll.HorizontalOffset,
-                    pages.Count
+                    pages.Count,
+                    scroll.VerticalOffset == 0 ? null : PageFraction()
                 )
             );
     }
@@ -519,9 +636,21 @@ internal sealed partial class Workspace : IDisposable
             roll.ManipulationMode |= ManipulationModes.System;
     }
 
-    private void Zoom(float z) => scroll.ChangeView(null, null, Math.Clamp(z, 1, 4));
+    private void Zoom(float z)
+    {
+        z = Math.Clamp(z, 1, 4);
+        var ratio = z / scroll.ZoomFactor;
+        scroll.ChangeView(z == 1 ? 0 : scroll.HorizontalOffset * ratio,
+            scroll.VerticalOffset * ratio, z, true);
+    }
 
-    internal void Go(int page)
+    private double PageTop(int number) => PageStart + pages.Take(number - 1)
+        .Where(p => p.Frame.Visibility == Visibility.Visible).Sum(p => p.Frame.Height + roll.Spacing);
+
+    private double PageFraction() => (scroll.VerticalOffset / scroll.ZoomFactor - PageTop(current))
+        / Math.Max(1, pages[current - 1].Frame.Height);
+
+    internal void Go(int page, bool animate = false)
     {
         page = Math.Clamp(page, 1, pages.Count);
         if (pages[page - 1].Frame.Visibility == Visibility.Collapsed)
@@ -536,21 +665,170 @@ internal sealed partial class Workspace : IDisposable
             if (page < 1 || page > pages.Count)
                 return;
         }
-        var y = pages
-            .Take(page - 1)
-            .Where(p => p.Frame.Visibility == Visibility.Visible)
-            .Sum(p => p.Frame.Height + roll.Spacing);
+        dismissTools?.Invoke();
         Root.UpdateLayout();
-        scroll.ChangeView(null, y * scroll.ZoomFactor, null, true);
+        scroll.ChangeView(null, PageTop(page) * scroll.ZoomFactor, null, !animate);
         SetCurrent(page);
         updatePageLabel?.Invoke();
         Queue();
+    }
+
+    internal void SetFullscreen(bool value)
+    {
+        if (fullscreen == value || readerHeading == null) return;
+        fullscreen = value;
+        dismissTools?.Invoke();
+        placeDrawingTools?.Invoke(value);
+        double fraction = restored && scroll.VerticalOffset > 0 ? PageFraction() : 0;
+        readerHeading.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
+        if (toolbarSlot != null)
+        {
+            if (value) previousTools = toolbarSlot.Visibility;
+            toolbarSlot.Visibility = value ? Visibility.Collapsed : previousTools;
+        }
+        Root.UpdateLayout();
+        if (restored && (current > 1 || scroll.VerticalOffset > 0))
+            scroll.ChangeView(null, Math.Max(0, (PageTop(current) + fraction * pages[current - 1].Frame.Height) * scroll.ZoomFactor), null, true);
+    }
+
+    private Grid ReadingPane(ActionPanel bar, StackPanel back)
+    {
+        var controls = Surface(Column(bar, BuildNavigator()), 4);
+        controls.Style = UiStyle("ReaderToolsSurface");
+        toolbarSlot = new Grid();
+        toolbarSlot.Children.Add(controls);
+        roll.Children.Insert(0, toolbarSlot);
+        var reader = new Grid();
+        reader.Children.Add(scroll);
+        var overlay = new ScrollViewer
+        {
+            VerticalAlignment = VerticalAlignment.Top, Visibility = Visibility.Collapsed,
+            HorizontalScrollMode = ScrollMode.Disabled,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+        };
+        reader.Children.Add(overlay);
+        var chevron = new FontIcon { FontSize = 14 };
+        void UpdateChevron()
+        {
+            bool visible = overlay.Content != null || (toolbarSlot.Visibility == Visibility.Visible
+                && scroll.VerticalOffset < PageStart * scroll.ZoomFactor);
+            chevron.Glyph = visible ? "\uE70E" : "\uE70D";
+        }
+        scroll.ViewChanged += (_, _) => UpdateChevron();
+        void CloseOverlay()
+        {
+            if (overlay.Content == null) return;
+            var offset = scroll.VerticalOffset;
+            var previousStart = PageStart;
+            overlay.Content = null;
+            overlay.Visibility = Visibility.Collapsed;
+            toolbarSlot.Children.Add(controls);
+            toolbarSlot.Height = double.NaN;
+            reader.UpdateLayout();
+            UpdateChevron();
+            if (offset > previousStart * scroll.ZoomFactor && PageStart != previousStart)
+                scroll.ChangeView(null, offset + (PageStart - previousStart) * scroll.ZoomFactor, null, true);
+        }
+        dismissTools = CloseOverlay;
+        var toggle = Named(Btn("Slide tools and navigation", () =>
+        {
+            if (overlay.Content != null) { CloseOverlay(); return; }
+            if (scroll.VerticalOffset < 1)
+            {
+                toolbarSlot.Visibility = toolbarSlot.Visibility == Visibility.Visible
+                    ? Visibility.Collapsed : Visibility.Visible;
+                UpdateChevron();
+                Queue();
+                return;
+            }
+            toolbarSlot.Height = toolbarSlot.ActualHeight;
+            toolbarSlot.Children.Clear();
+            overlay.Content = controls;
+            overlay.Visibility = Visibility.Visible;
+            UpdateChevron();
+        }), "Slide tools and navigation");
+        toggle.Content = chevron;
+        toolbarSlot.Loaded += (_, _) => UpdateChevron();
+        toggle.Style = UiStyle("SubtleButtonStyle");
+        back.Children.Add(toggle);
+        return reader;
+    }
+
+    private FrameworkElement BuildNavigator()
+    {
+        onlyMarked.Content = "Annotated only";
+        onlyMarked.VerticalAlignment = VerticalAlignment.Top;
+        Named(onlyMarked, "Show only annotated slides");
+        slideList = Named(new ListView
+        {
+            ItemsPanel = (ItemsPanelTemplate)Application.Current.Resources["SlideNumberPanel"],
+            ItemContainerStyle = UiStyle("SlideNumberItem"),
+            SingleSelectionFollowsFocus = false, IsItemClickEnabled = true,
+        }, "Slides");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(slideList, "SlideNumbers");
+        ScrollViewer.SetHorizontalScrollMode(slideList, ScrollMode.Disabled);
+        ScrollViewer.SetHorizontalScrollBarVisibility(slideList, ScrollBarVisibility.Disabled);
+        ScrollViewer.SetVerticalScrollMode(slideList, ScrollMode.Disabled);
+        ScrollViewer.SetVerticalScrollBarVisibility(slideList, ScrollBarVisibility.Disabled);
+        slideList.ContainerContentChanging += (_, e) =>
+        {
+            if (e.InRecycleQueue) return;
+            int number = listedSlides[e.ItemIndex];
+            Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(e.ItemContainer,
+                annotated.Contains(number) ? $"Slide {number}, annotated" : $"Slide {number}");
+        };
+        // The current page is still a useful target when it is partly offscreen.
+        slideList.ItemClick += (_, e) =>
+        {
+            if (Equals(e.ClickedItem, slideList.SelectedItem) && !syncingNavigator)
+                Go(listedSlides[slideList.SelectedIndex], animate: true);
+        };
+        slideList.SelectionChanged += (_, _) =>
+        {
+            if (syncingNavigator || slideList.SelectedIndex < 0) return;
+            int number = listedSlides[slideList.SelectedIndex];
+            if (pages[number - 1].Frame.Visibility == Visibility.Collapsed)
+            {
+                allPages.IsChecked = true;
+                ApplyBuilds();
+            }
+            Go(number, animate: true);
+        };
+        var grid = new Grid { ColumnSpacing = 12 };
+        grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        grid.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        Grid.SetColumn(slideList, 1);
+        grid.Children.Add(onlyMarked);
+        grid.Children.Add(slideList);
+        Grid.SetColumn(emptySlides, 1);
+        grid.Children.Add(emptySlides);
+        SyncNavigator(true);
+        return grid;
+    }
+
+    private void SyncNavigator(bool rebuild = false)
+    {
+        if (slideList == null) return;
+        syncingNavigator = true;
+        try
+        {
+            if (rebuild)
+            {
+                listedSlides = onlyMarked.IsChecked == true
+                    ? annotated.Order().ToArray() : Enumerable.Range(1, pages.Count).ToArray();
+                emptySlides.Visibility = listedSlides.Length == 0 ? Visibility.Visible : Visibility.Collapsed;
+                slideList.ItemsSource = listedSlides.Select(n => annotated.Contains(n) ? $"{n} ●" : n.ToString()).ToArray();
+            }
+            slideList.SelectedIndex = Math.Max(-1, Array.BinarySearch(listedSlides, current));
+        }
+        finally { syncingNavigator = false; }
     }
 
     private void SetCurrent(int page)
     {
         if (current == page) return;
         current = page;
+        SyncNavigator();
         followReference?.Invoke(page);
         pageChanged?.Invoke(page);
     }
@@ -568,11 +846,9 @@ internal sealed partial class Workspace : IDisposable
 
     internal void MarkChanged(int page)
     {
-        if (!Host.Db.HasMarks(Id, page))
-            annotated.Remove(page);
-        else
-            annotated.Add(page);
+        bool changed = Host.Db.HasMarks(Id, page) ? annotated.Add(page) : annotated.Remove(page);
         Marked();
+        if (changed) SyncNavigator(true);
         UpdateHistory();
         if (Book.IsNotebook && annotated.Contains(page) && page == pages.Count)
         {
@@ -598,8 +874,6 @@ internal sealed partial class Workspace : IDisposable
 
     private void Marked()
     {
-        onlyMarked.IsEnabled = annotated.Count > 0;
-        if (annotated.Count == 0) onlyMarked.IsChecked = false;
         if (pageMenu.IsOpen) ListPages();
     }
 
@@ -613,7 +887,7 @@ internal sealed partial class Workspace : IDisposable
 
     private async Task<FrameworkElement> ReferencePane(ActionPanel notebookTools)
     {
-        var notes = Sections(notebookTools, scroll);
+        var notes = Sections(Surface(notebookTools, 6), scroll);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(notes, "Talk notebook");
         var m = Preferred();
         if (m == null)
@@ -621,7 +895,7 @@ internal sealed partial class Workspace : IDisposable
             reference = 0;
             return notes;
         }
-        notebookTools.Children.Insert(0, Caption("Notebook"));
+        notebookTools.Children.Insert(0, Label("Notebook", 16));
         var b = Book with { Deck = m.Url };
         var cached = Host.Db.CachePath(b);
         if (!File.Exists(cached))
@@ -715,7 +989,7 @@ internal sealed partial class Workspace : IDisposable
         Save();
         disposed = true;
         update.Stop();
-        Host.PreferencesChanged -= syncPen;
+        Host.PreferencesChanged -= syncPreferences;
         foreach (var p in pages)
             p.Release();
         referenceEditor?.Dispose();

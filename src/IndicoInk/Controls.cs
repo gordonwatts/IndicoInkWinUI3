@@ -14,12 +14,18 @@ public sealed partial class MainWindow
         return element;
     }
 
-    internal static TextBlock Caption(string text)
+    internal static Style UiStyle(string key) => (Style)Application.Current.Resources[key];
+
+    internal static Border Surface(UIElement child, double padding) => new()
     {
-        var label = Label(text, 13);
-        label.Foreground = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"];
-        return label;
-    }
+        Style = UiStyle("ContentCard"), Padding = new Thickness(padding), Child = child,
+    };
+
+    internal static TextBlock Caption(string text) => new()
+    {
+        Text = text, Style = UiStyle("SecondaryCaption"), TextWrapping = TextWrapping.Wrap,
+        VerticalAlignment = VerticalAlignment.Center,
+    };
 
     internal static Button IconButton(Symbol symbol, string name, Action action)
     {

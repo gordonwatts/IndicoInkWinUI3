@@ -19,11 +19,11 @@ Paste a conference URL in **Library**. You can also pass the URL on the command 
 .\artifacts\IndicoInk-x64\IndicoInk.exe --indico-url=https://indico.cern.ch/event/1488410/
 ```
 
-Select a talk title to open its preferred slide deck, its other materials, or its notebook. The star bookmarks the talk. The pen beside a talk opens its notebook directly. The talk’s **… → Materials and details** menu lets you choose a default deck. **Event actions** includes refresh, offline downloads and event export. Bookmarks, Annotated and Search each take you to the matching day and talk. Press **Ctrl+F** to search the conference.
+Select a talk title to open its preferred slide deck, its other materials, or its notebook. For talks with multiple decks, use the slide-deck menu on the agenda card or beneath the talk title in the reader. The star bookmarks the talk. The pen beside a talk opens its notebook directly. The talk’s **… → Materials and details** menu lets you choose a default deck. **Event actions** includes refresh, offline downloads and event export. Search results open the talk directly. Back returns to the same search. Bookmarks and Annotated take you to the matching agenda entry. Press **Ctrl+F** to search the conference.
 
-Click the color swatch to choose a pen color. Select **Text** or press **Ctrl+T**, click the page and type. **Enter** saves, **Shift+Enter** adds a line and **Escape** cancels. Click an existing note to edit it, including while using Pen. Its grip moves it and the right handle resizes it while editing. Click a PDF link for browser, copy and other available actions. The chain icon lists the links on the current slide. Click the slide number to jump to a page or list only annotated pages. **F11** toggles full screen.
+Click the color swatch to choose a pen color. Select **Text** or press **Ctrl+T**, click the page and type. **Enter** saves, **Shift+Enter** adds a line and **Escape** cancels. Click an existing note to edit it, including while using Pen. Its grip moves it and the right handle resizes it while editing. Click a PDF link for browser, copy and other available actions. The chain icon lists the links on the current slide. Click a number in the slide navigator to jump to that slide. A filled dot marks slides with ink or text. Check **Annotated only** to show just those slides. The tools and slide numbers scroll away above the first page. Use the chevron beside the talk title to reach them from any slide. The slide counter also lets you enter a page number or step through only annotated pages. **F11** toggles full screen.
 
-**Notebook** keeps a fresh page after the last page you write on. Scroll down or use the next-page arrow to continue. When a reference deck is available, the notebook and reference slide can both be annotated. The panes stack in portrait and sit side by side in landscape. Drag the divider or focus it and use the arrow keys to resize. **Export talk** and **Export event notes** write Markdown with embedded images of the annotated pages.
+**Notebook** keeps a fresh page after the last page you write on. Scroll down or use the next-page arrow to continue. When a reference deck is available, the notebook and reference slide can both be annotated. The panes stack in portrait and sit side by side in landscape. Drag the divider or focus it and use the arrow keys to resize. **Export annotated slides** and **Export event notes** write Markdown with embedded images of the annotated pages.
 
 PowerPoint attachments require desktop PowerPoint for the initial conversion. Cached PDFs work offline.
 
@@ -35,13 +35,19 @@ The portable app stores its library in `%LOCALAPPDATA%\IndicoInk.Native`. **Sett
 
 A refresh preserves annotated material that disappeared upstream. **Materials and details → Check for updated slides** compares the downloaded content with the cached PDF and asks before replacing an annotated version. Ordinary webpage agendas use a configurable Responses endpoint. The app asks before sending the agenda page and previous talk identifiers, titles and times for extraction.
 
-## Build a portable app and MSIX
+## Portable builds and Windows releases
 
 ```powershell
 pwsh -NoProfile -File scripts/Package.ps1
 ```
 
-The script produces a self-contained portable folder and an unsigned x64 MSIX development package under `artifacts`. Launching the portable executable requires no installation. The package uses a distinct preview identity. Production distribution requires a signing identity. [Microsoft's unsigned MSIX documentation](https://learn.microsoft.com/en-us/windows/msix/package/unsigned-package)
+The script produces a self-contained x64 folder and portable ZIP under `artifacts`. Ordinary GitHub builds run the core and native checks and offer the ZIP as a workflow artifact.
+
+**One-time release setup.** Create the `windows-release` GitHub environment and restrict it to release tags (for example `v*`). From the Windows account holding the IndicoInk signing key, use PowerShell 7 and an authenticated GitHub CLI to run `./scripts/ConfigureReleaseSigning.ps1 -Repository OWNER/REPOSITORY`. This puts the signing credential directly into the environment secret `WINDOWS_SIGNING_CREDENTIAL`. The tracked `packaging/IndicoInk.cer` contains only the public certificate. Before it expires in December 2029, distribute the replacement public certificate and update the secret and fingerprint together.
+
+Publishing a GitHub Release, including a prerelease, triggers the installer workflow. Use an increasing numeric tag such as `v1.2.3` (MSIX version `1.2.3.0`) or `v1.2.3.4`. The workflow signs and timestamps the installer, verifies the signature, and attaches the MSIX, public certificate, and portable ZIP to that release. Configure the repository to allow assets to be attached after publication.
+
+**Install a GitHub release.** Download `IndicoInk.cer` and `IndicoInk-Native-x64.msix` from the release. For the first installation, check the public certificate fingerprint with `Get-FileHash .\IndicoInk.cer -Algorithm SHA256`. The GitHub preview certificate fingerprint is `78E003E0C2B036ABDA5E32B3E1BBDFF5AF001F569679F711D14786BAEABCA700`. In an administrator PowerShell window, run `Import-Certificate -FilePath .\IndicoInk.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`, then open the MSIX in File Explorer. Later releases signed with this certificate reuse that trust. The portable ZIP also runs without certificate installation. [Microsoft's MSIX installation guidance](https://learn.microsoft.com/en-us/windows/msix/msix-troubleshooting-guide)
 
 ## Checks
 

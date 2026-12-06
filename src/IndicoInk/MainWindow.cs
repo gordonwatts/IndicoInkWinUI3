@@ -30,8 +30,7 @@ public sealed partial class MainWindow : Window
     private readonly Grid root = new() { Padding = new Thickness(18, 10, 18, 10), RowSpacing = 8 };
     private readonly TextBlock title = new()
     {
-        FontSize = 26,
-        FontWeight = Microsoft.UI.Text.FontWeights.SemiBold,
+        Style = UiStyle("TitleTextBlockStyle"),
         TextWrapping = TextWrapping.Wrap,
     };
     private readonly ContentControl body = new()
@@ -45,6 +44,15 @@ public sealed partial class MainWindow : Window
         VerticalAlignment = VerticalAlignment.Center,
         IsTextSelectionEnabled = true,
     };
+    private readonly TextBlock activityText = Label("");
+    private readonly ProgressRing activityRing = new() { Width = 24, Height = 24, IsActive = false };
+    private readonly Grid shell = new() { KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden };
+    private readonly Grid reader = new();
+    private readonly Grid activity = new();
+    private readonly Button activityCancel = new() { Content = "Cancel" };
+    private readonly List<CancellationTokenSource> visibleOperations = [];
+    private readonly ActionPanel feedback;
+    private readonly Button leaveFullscreen;
     private readonly Button cancel = new()
     {
         Content = "Cancel",
@@ -77,16 +85,49 @@ public sealed partial class MainWindow : Window
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "indicoink.ico");
         if (File.Exists(icon))
             AppWindow.SetIcon(icon);
-        for (var i = 0; i < 3; i++)
+        for (var i = 0; i < 2; i++)
             root.RowDefinitions.Add(
                 new() { Height = i == 1 ? new GridLength(1, GridUnitType.Star) : GridLength.Auto }
             );
         root.Children.Add(title);
         Grid.SetRow(body, 1);
         root.Children.Add(body);
-        var feedback = Tools(cancel, retry, status);
-        Grid.SetRow(feedback, 2);
-        root.Children.Add(feedback);
+        activity.Style = UiStyle("PageSurface");
+        activity.TabFocusNavigation = KeyboardNavigationMode.Cycle;
+        var waitPanel = Column(activityRing, activityText, activityCancel);
+        waitPanel.HorizontalAlignment = HorizontalAlignment.Center;
+        waitPanel.VerticalAlignment = VerticalAlignment.Center;
+        waitPanel.Margin = new Thickness(16);
+        activityCancel.HorizontalAlignment = HorizontalAlignment.Center;
+        activityText.TextAlignment = TextAlignment.Center;
+        Named(activityCancel, "Cancel operation");
+        activityCancel.Click += (_, _) =>
+        {
+            visibleOperations.LastOrDefault()?.Cancel();
+            activityCancel.IsEnabled = false;
+        };
+        activity.Children.Add(waitPanel);
+        activity.Visibility = Visibility.Collapsed;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(activityText, "OperationActivity");
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(activityText,
+            Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        feedback = Tools(cancel, retry, status);
+        feedback.Margin = new Thickness(6, 2, 6, 2);
+        feedback.Visibility = Visibility.Collapsed;
+        shell.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        shell.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        shell.Children.Add(nav);
+        reader.Visibility = Visibility.Collapsed;
+        shell.Children.Add(reader);
+        leaveFullscreen = IconButton(Symbol.BackToWindow, "Exit full screen", ToggleFullscreen);
+        leaveFullscreen.HorizontalAlignment = HorizontalAlignment.Right;
+        leaveFullscreen.VerticalAlignment = VerticalAlignment.Top;
+        leaveFullscreen.Visibility = Visibility.Collapsed;
+        reader.Children.Add(leaveFullscreen);
+        Grid.SetRow(feedback, 1);
+        shell.Children.Add(feedback);
+        Grid.SetRowSpan(activity, 2);
+        shell.Children.Add(activity);
         cancel.Click += (_, _) =>
         {
             (running ?? refreshing)?.Cancel();
@@ -115,10 +156,12 @@ public sealed partial class MainWindow : Window
                 Icon = new SymbolIcon(symbol),
             };
             destinations[name] = item;
-            nav.MenuItems.Add(item);
+            if (name == "Settings") nav.FooterMenuItems.Add(item);
+            else nav.MenuItems.Add(item);
         }
+        root.Style = UiStyle("PageSurface");
         nav.Content = root;
-        Content = nav;
+        Content = shell;
         nav.ItemInvoked += (_, e) =>
         {
             if (!changing && e.InvokedItemContainer?.Tag is string name)
@@ -137,6 +180,14 @@ public sealed partial class MainWindow : Window
             if (conference != null) Show("Search");
         });
         AddKey(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullscreen);
+        shell.KeyDown += (_, e) =>
+        {
+            if (e.Key == VirtualKey.Escape && AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen)
+            {
+                AppWindow.SetPresenter(AppWindowPresenterKind.Default);
+                e.Handled = true;
+            }
+        };
         var pos = Db.Setting<Placement>("window");
         if (
             pos is { Width: >= 480, Height: >= 350 }
@@ -153,6 +204,7 @@ public sealed partial class MainWindow : Window
         var last = pos;
         AppWindow.Changed += (_, e) =>
         {
+            if (e.DidPresenterChange) UpdateReaderPresentation();
             if (AppWindow.Presenter is not OverlappedPresenter p)
                 return;
             if (p.State == OverlappedPresenterState.Restored)
@@ -180,18 +232,65 @@ public sealed partial class MainWindow : Window
         AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen
             ? AppWindowPresenterKind.Default : AppWindowPresenterKind.FullScreen);
 
+    private void UpdateReaderPresentation()
+    {
+        bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen && reader.Visibility == Visibility.Visible;
+        viewer?.SetFullscreen(full);
+        leaveFullscreen.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private void AddKey(VirtualKey key, VirtualKeyModifiers mods, Action action)
     {
         var k = new KeyboardAccelerator { Key = key, Modifiers = mods };
         k.Invoked += (_, e) =>
         {
-            action();
+            if (activity.Visibility != Visibility.Visible) action();
             e.Handled = true;
         };
-        nav.KeyboardAccelerators.Add(k);
+        shell.KeyboardAccelerators.Add(k);
     }
 
-    internal void Report(string message) => status.Text = message;
+    internal void Report(string message)
+    {
+        status.Text = message;
+        feedback.Visibility = message.Length > 0 || retry.Visibility == Visibility.Visible
+            || cancel.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
+        if (message.Length > 0 && activityRing.IsActive) activityText.Text = message;
+    }
+
+    private async Task IndicateWait(Func<Task> work, string description, CancellationTokenSource operation)
+    {
+        bool shown = false;
+        var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        void ShowActivity(object? sender, object e)
+        {
+            timer.Stop();
+            shown = true;
+            visibleOperations.Add(operation);
+            activityCancel.IsEnabled = !operation.IsCancellationRequested;
+            activityText.Text = string.IsNullOrEmpty(status.Text) ? description : status.Text;
+            activityRing.IsActive = true;
+            activity.Visibility = Visibility.Visible;
+            reader.IsHitTestVisible = nav.IsHitTestVisible = false;
+            activityCancel.Focus(FocusState.Programmatic);
+        }
+        timer.Tick += ShowActivity;
+        timer.Start();
+        try { await work(); }
+        finally
+        {
+            timer.Stop();
+            timer.Tick -= ShowActivity;
+            if (shown) visibleOperations.Remove(operation);
+            if (visibleOperations.Count == 0)
+            {
+                activity.Visibility = Visibility.Collapsed;
+                activityRing.IsActive = false;
+                reader.IsHitTestVisible = nav.IsHitTestVisible = true;
+            }
+            else activityCancel.IsEnabled = !visibleOperations[^1].IsCancellationRequested;
+        }
+    }
 
     internal event Action? PreferencesChanged;
 
@@ -205,7 +304,11 @@ public sealed partial class MainWindow : Window
         new()
         {
             Text = s,
-            FontSize = size,
+            Style = UiStyle(size switch
+            {
+                <= 13 => "CaptionTextBlockStyle", <= 15 => "BodyTextBlockStyle",
+                <= 18 => "BodyStrongTextBlockStyle", _ => "SubtitleTextBlockStyle",
+            }),
             TextWrapping = TextWrapping.Wrap,
             VerticalAlignment = VerticalAlignment.Center,
         };
@@ -282,7 +385,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    internal async void Run(Func<CancellationToken, Task> action)
+    internal async void Run(Func<CancellationToken, Task> action, string description = "Working…")
     {
         if (running != null)
         {
@@ -296,7 +399,9 @@ public sealed partial class MainWindow : Window
         cancel.Visibility = Visibility.Visible;
         try
         {
-            await action(cts.Token);
+            Report(description);
+            await IndicateWait(() => action(cts.Token), description, cts);
+            if (status.Text == description) Report("");
         }
         catch (OperationCanceledException)
         {
@@ -317,6 +422,7 @@ public sealed partial class MainWindow : Window
         {
             running = null;
             cancel.Visibility = refreshing == null ? Visibility.Collapsed : Visibility.Visible;
+            Report(status.Text);
         }
     }
 
@@ -373,6 +479,9 @@ public sealed partial class MainWindow : Window
         viewer?.Dispose();
         viewer = null;
         navigationVersion++;
+        if (reader.Children.Count > 1) reader.Children.RemoveAt(0);
+        reader.Visibility = Visibility.Collapsed;
+        nav.Visibility = Visibility.Visible;
         nav.IsPaneVisible = true;
         nav.PaneDisplayMode = name == "Agenda" ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Auto;
         section = name;
@@ -419,7 +528,7 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(open, 1);
         address.Children.Add(open);
         var intro = Column(address, Label("Recently opened", 18));
-        var list = new ListView { SelectionMode = ListViewSelectionMode.None };
+        var list = Column();
         foreach (var item in Db.Events())
         {
             var annotated = Db.Counts(item.Url).Values.Sum();
@@ -427,11 +536,7 @@ public sealed partial class MainWindow : Window
             var cached = Directory.Exists(folder)
                 ? Directory.EnumerateFiles(folder, "*.pdf").Count()
                 : 0;
-            var heading = Btn(item.Title, () => OpenAddress(item.Url));
-            heading.Content = Label(item.Title, 17);
-            heading.Padding = new Thickness(0, 2, 4, 2);
-            heading.BorderThickness = new Thickness(0);
-            heading.Background = new SolidColorBrush(Colors.Transparent);
+            var heading = Label(item.Title, 17);
             var actions = More("Actions for " + item.Title,
                 Command("Open event in browser", () => Run(_ => Launch(item.Url))),
                 Command("Copy URL", () => Copy(item.Url)),
@@ -459,18 +564,46 @@ public sealed partial class MainWindow : Window
                 ));
             var stamp = DateTimeOffset.FromUnixTimeMilliseconds(item.Opened).ToLocalTime().ToString("g");
             var panel = Column(heading,
-                Label(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, "Opened " + stamp }
-                    .Where(v => v.Length > 0)), 13),
-                Tools(Btn("Open agenda", () => OpenAddress(item.Url)), actions,
-                    Label($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {cached} cached {(cached == 1 ? "deck" : "decks")}", 12)));
-            panel.Spacing = 3;
-            panel.Padding = new Thickness(4, 6, 4, 6);
-            list.Items.Add(panel);
+                Caption(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, "Opened " + stamp }
+                    .Where(v => v.Length > 0))),
+                Caption($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {cached} cached {(cached == 1 ? "deck" : "decks")}"));
+            panel.Spacing = 4;
+            panel.Margin = new Thickness(0, 0, 44, 0);
+            var opening = new ProgressBar { Visibility = Visibility.Collapsed };
+            panel.Children.Add(opening);
+            var tile = Named(Btn(item.Title, () => Run(async ct =>
+            {
+                opening.IsIndeterminate = true;
+                opening.Visibility = Visibility.Visible;
+                try
+                {
+                    // Give the pressed card a frame before constructing a large cached timetable.
+                    await Task.Delay(20, ct);
+                    await LoadAddress(item.Url, false, ct);
+                }
+                finally
+                {
+                    opening.Visibility = Visibility.Collapsed;
+                    opening.IsIndeterminate = false;
+                }
+            }, "Opening " + item.Title + "…")), "Open agenda for " + item.Title);
+            tile.Style = UiStyle("SubtleButtonStyle");
+            tile.Content = panel;
+            tile.HorizontalAlignment = HorizontalAlignment.Stretch;
+            tile.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+            tile.Padding = new Thickness(12);
+            var card = new Grid();
+            card.Children.Add(tile);
+            actions.HorizontalAlignment = HorizontalAlignment.Right;
+            actions.VerticalAlignment = VerticalAlignment.Center;
+            actions.Margin = new Thickness(6);
+            card.Children.Add(actions);
+            list.Children.Add(Surface(card, 0));
         }
-        return Sections(intro, list.Items.Count == 0 ? Label("Open a conference above to see it here.") : list);
+        return Sections(intro, list.Children.Count == 0 ? Label("Open a conference above to see it here.") : Scroll(list));
     }
 
-    public void OpenAddress(string value) => Run(ct => LoadAddress(value, false, ct));
+    public void OpenAddress(string value) => Run(ct => LoadAddress(value, false, ct), "Opening conference…");
 
     private async void RefreshAgenda(string url)
     {
@@ -481,7 +614,7 @@ public sealed partial class MainWindow : Window
         cancel.Visibility = Visibility.Visible;
         try
         {
-            await LoadAddress(url, true, cts.Token);
+            await IndicateWait(() => LoadAddress(url, true, cts.Token), "Refreshing agenda…", cts);
         }
         catch (OperationCanceledException)
         {
@@ -496,6 +629,7 @@ public sealed partial class MainWindow : Window
             refreshing = null;
             if (running == null)
                 cancel.Visibility = Visibility.Collapsed;
+            Report(status.Text);
         }
     }
 
