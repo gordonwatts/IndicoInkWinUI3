@@ -16,7 +16,33 @@ internal sealed class Slides(Library library, Network network)
         Action<long, long?>? progress = null
     )
     {
-        return await FetchTo(book, material, library.CachePath(book), ct, progress);
+        var path = library.CachePath(book);
+        if (File.Exists(path))
+        {
+            if (book.Version == null && library.CachedVersion(book) == null)
+            {
+                var hash = await Library.PdfHash(path, ct);
+                library.BindCachedBook(book, path, hash, adoptLegacy: true);
+                return library.CachePath(book);
+            }
+            return path;
+        }
+        if (book.Version == Book.UnknownVersion)
+            throw new FileNotFoundException("The original PDF version is unknown.");
+        var candidate = Path.Combine(Path.GetDirectoryName(path)!, Guid.NewGuid().ToString("N") + ".pdf");
+        try
+        {
+            await FetchTo(book, material, candidate, ct, progress);
+            var hash = await Library.PdfHash(candidate, ct);
+            if (book.Version != null && book.Version != hash)
+                throw new InvalidDataException("The source now provides a different PDF. Open the preserved annotations without the PDF from Materials and details.");
+            library.BindCachedBook(book, candidate, hash, select: book.Version == null);
+            return library.CachePath(book with { Version = hash });
+        }
+        finally
+        {
+            File.Delete(candidate);
+        }
     }
 
     public async Task<string> FetchTo(

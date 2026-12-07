@@ -104,11 +104,14 @@ public static class Links
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 }
 
-public record Book(string Event, string Talk, string Deck)
+public record Book(string Event, string Talk, string Deck, string? Version = null)
 {
     public const string Notebook = "notebook:";
+    public const string UnknownVersion = "unknown";
     public bool IsNotebook => Deck == Notebook;
 }
+
+public record SlideReference(string Deck, string Version, int Slide);
 
 public record Sample(float X, float Y, float Pressure = .5f);
 

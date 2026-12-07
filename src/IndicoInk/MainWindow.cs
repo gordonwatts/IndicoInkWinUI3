@@ -170,6 +170,7 @@ public sealed partial class MainWindow : Window
         root.Loaded += (_, _) =>
         {
             Show("Library");
+            StartFolderSync();
             if (url != null)
                 OpenAddress(url);
         };
@@ -220,6 +221,9 @@ public sealed partial class MainWindow : Window
         };
         Closed += (_, _) =>
         {
+            syncClosing = true;
+            syncTimer.Stop();
+            syncAttempt?.Cancel();
             running?.Cancel();
             refreshing?.Cancel();
             viewer?.Dispose();
@@ -540,14 +544,16 @@ public sealed partial class MainWindow : Window
             var actions = More("Actions for " + item.Title,
                 Command("Open event in browser", () => Run(_ => Launch(item.Url))),
                 Command("Copy URL", () => Copy(item.Url)),
-                Command("Delete event", () =>
+                Command(Db.SyncConnection == null ? "Delete event" : "Hide on this device", () =>
                         Run(async ct =>
                         {
                             if (
                                 !await Dialog(
-                                    "Delete " + item.Title + "?",
-                                    "This removes its local notes, bookmarks and cached slides.",
-                                    "Delete"
+                                    (Db.SyncConnection == null ? "Delete " : "Hide ") + item.Title + "?",
+                                    Db.SyncConnection == null
+                                        ? "This removes its local notes, bookmarks and cached slides."
+                                        : "The conference can be shown again by opening its URL.",
+                                    Db.SyncConnection == null ? "Delete" : "Hide"
                                 )
                             )
                                 return;
@@ -678,10 +684,10 @@ public sealed partial class MainWindow : Window
                     {
                         var old = oldTalk.Materials.FirstOrDefault(m => m.Url == mat.Url);
                         if (
-                            viewer?.Book != new Book(saved.Url, t.Id, mat.Url)
+                            !(viewer?.Book is { } active && (active with { Version = null }) == new Book(saved.Url, t.Id, mat.Url))
                             && old != null
                             && old.Mime != mat.Mime
-                            && annotated.Any(b => b.Talk == t.Id && b.Deck == mat.Url)
+                            && annotated.Any(b => b.Book.Talk == t.Id && b.Book.Deck == mat.Url)
                         )
                             await CheckVersion(new(saved.Url, t.Id, mat.Url), mat, ct);
                     }

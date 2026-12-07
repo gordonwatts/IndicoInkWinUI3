@@ -37,6 +37,18 @@ The portable app stores its library in `%LOCALAPPDATA%\IndicoInk.Native`. **Sett
 
 A refresh preserves annotated material that disappeared upstream. **Materials and details → Check for updated slides** compares the downloaded content with the cached PDF and asks before replacing an annotated version. Ordinary webpage agendas use a configurable Responses endpoint. The app asks before sending the agenda page and previous talk identifiers, titles and times for extraction.
 
+## Sync between Windows computers
+
+1. On the first computer, open **Settings → Folder sync → Choose sync folder** and select a dedicated empty folder inside OneDrive or Dropbox.
+2. Wait for the provider to deliver the folder and its `workspace.json` to the second computer. Choose that folder in the second app. Each app keeps its own data folder and opens its local library while the shared folder is unavailable.
+3. Use **Check now** to check the folder and **Pause sync** to keep edits queued locally. If the folder moves, **Locate sync folder** accepts its existing library ID at the new path. In OneDrive, **Always keep on this device** makes the selected folder available offline.
+
+Sync exchanges conference agendas, bookmarks, editable strokes, text notes, and talk notebook pages. Concurrent strokes and newly written notebook pages are kept. Concurrent edits to the same text note appear as separate editable notes. The app applies incoming changes after you leave the reader so they cannot interrupt an active pen stroke or text edit. Undo and redo send the resulting edits. A merge clears the affected workspace's previous undo history. **Hide on this device** is local. Open the conference URL to show it again.
+
+Slide annotations and notebook references use the SHA-256 hash of the exact PDF. Use **Materials and details** to reopen an earlier annotated version. If the original PDF is missing, you can open its ink and text on their own or try downloading the matching PDF. PDF files, API keys, preferences, and reading position are stored on each computer. Give folder write access only to people and devices you trust with your notes. This format is for the Windows edition.
+
+The status distinguishes saving locally, publishing to the local folder, and receiving changes from the folder. OneDrive or Dropbox manages delivery between computers. Change files are retained so a newly paired computer can rebuild the shared library. The app reports growing or unavailable folders in Settings.
+
 ## Portable builds and Windows releases
 
 ```powershell

@@ -12,7 +12,7 @@ public sealed partial class MainWindow
     {
         viewer?.SaveText();
         var ev = conference!;
-        var books = Db.Annotated(ev.Url).Where(b => only == null || b.Talk == only.Id).ToList();
+        var books = Db.Annotated(ev.Url).Where(b => only == null || b.Book.Talk == only.Id).ToList();
         if (books.Count == 0)
         {
             Report("There are no annotated slides or note pages to export.");
@@ -47,7 +47,7 @@ public sealed partial class MainWindow
                 );
                 foreach (
                     var t in ev.Talks.Where(t =>
-                        (only == null || t.Id == only.Id) && books.Any(b => b.Talk == t.Id)
+                        (only == null || t.Id == only.Id) && books.Any(b => b.Book.Talk == t.Id)
                     )
                 )
                 {
@@ -55,36 +55,46 @@ public sealed partial class MainWindow
                         $"## {Escape(t.Title)}\n\n- [Contribution]({Link(t.Url)})\n- Speaker: {Escape(t.Speaker)}\n- Session: {Escape(t.Session)}\n- Time: {t.Start} – {t.End} {ev.Zone}\n"
                     );
                     foreach (
-                        var b in books
-                            .Where(b => b.Talk == t.Id)
-                            .OrderBy(b => b.Deck == Book.Notebook)
-                            .ThenBy(b => b.Deck)
+                        var (id, book) in books
+                            .Where(b => b.Book.Talk == t.Id)
+                            .OrderBy(b => b.Book.IsNotebook)
+                            .ThenBy(b => b.Book.Deck)
+                            .ThenBy(b => b.Book.Version)
                     )
                     {
                         PdfDocument? pdf = null;
                         using var linkReader = new PdfLinks();
-                        if (b.Deck != Book.Notebook)
+                        if (!book.IsNotebook)
                         {
-                            var mat = t.Materials.FirstOrDefault(m => m.Url == b.Deck)
-                                ?? new Material("Slides", b.Deck);
-                            var file = await WithKey(() =>
-                                Decks.Fetch(new(ev.Url, t.Id, b.Deck), mat, ct)
-                            );
-                            pdf = await Slides.Open(file);
-                            linkReader.Open(file);
+                            var mat = t.Materials.FirstOrDefault(m => m.Url == book.Deck)
+                                ?? new Material("Slides", book.Deck);
+                            var file = Db.CachePath(book);
+                            if (book.Version == Book.UnknownVersion && Db.CachedVersion(book) == null)
+                                file = Db.CachePath(book with { Version = null });
+                            if (File.Exists(file))
+                            {
+                                pdf = await Slides.Open(file);
+                                linkReader.Open(file);
+                            }
                             await output.WriteLineAsync(
-                                $"- [Original slides · {Escape(mat.Title)}]({Link(b.Deck)})\n"
+                                $"- [Slide source · {Escape(mat.Title)}]({Link(book.Deck)})\n"
                             );
+                            if (pdf == null)
+                                await output.WriteLineAsync("- Original PDF unavailable. Only ink and text are shown.\n");
                         }
-                        foreach (var p in Db.Pages(b.Id))
+                        foreach (var p in Db.Pages(id))
                         {
                             ct.ThrowIfCancellationRequested();
-                            string label = (pdf == null ? "Note page " : "Slide ") + p;
+                            string label = (book.IsNotebook ? "Note page " : "Slide ") + p;
                             Report("Exporting " + t.Title + " · " + label);
-                            var marks = Db.Marks(b.Id, p);
+                            var marks = Db.Marks(id, p);
                             byte[] bytes = await RenderMarks(pdf, p, marks);
                             await output.WriteLineAsync($"### {label}\n");
-                            if (pdf == null && Db.Reference(b.Id, p) is int slide)
+                            if (book.IsNotebook && Db.SlideLink(id, p) is { } reference)
+                                await output.WriteLineAsync(
+                                    $"- Reference slide: {reference.Slide} · [Slide source]({Link(reference.Deck)}) · PDF version `{reference.Version}`\n"
+                                );
+                            else if (book.IsNotebook && Db.Reference(id, p) is int slide)
                                 await output.WriteLineAsync($"- Reference slide: {slide}\n");
                             await output.WriteLineAsync(
                                 $"![{label}](data:image/png;base64,{Convert.ToBase64String(bytes)})\n"
