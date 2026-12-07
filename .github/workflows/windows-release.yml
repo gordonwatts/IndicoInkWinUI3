@@ -21,11 +21,11 @@ jobs:
       - run: dotnet run --project tests/NativeChecks -c Release
       - run: ./scripts/Package.ps1
       - run: ./scripts/PackageRelease.ps1
-      - name: Sign and verify the installer
+      - name: Sign and timestamp the installer
         env:
           SIGNING_CREDENTIAL: ${{ secrets.WINDOWS_SIGNING_CREDENTIAL }}
         run: ./scripts/SignRelease.ps1
-      - name: Attach verified installer and public certificate
+      - name: Attach signed installer, public certificate, and portable ZIP
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
