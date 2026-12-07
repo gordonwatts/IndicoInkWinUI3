@@ -9,6 +9,8 @@ $version = & "$PSScriptRoot/Get-MsixVersion.ps1" -Tag $releaseEvent.release.tag_
 $repo = Split-Path $PSScriptRoot
 $out = Join-Path $repo 'artifacts'
 $publish = Join-Path $out "IndicoInk-$Architecture"
+# WinUI loads the default resource index by this name when Windows activates the installed app.
+Copy-Item -LiteralPath "$publish/IndicoInk.pri" -Destination "$publish/resources.pri" -Force
 $brand=New-Item -ItemType Directory -Force "$publish/Brand"
 Add-Type -AssemblyName System.Drawing
 $ico=[Drawing.Icon]::new("$repo/src/IndicoInk/Assets/indicoink.ico",256,256)
