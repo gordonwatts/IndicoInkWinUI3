@@ -6,7 +6,7 @@ This Windows edition builds on the original Electron app, which introduced Indic
 
 ## Run
 
-To run on another Windows 11 PC or tablet, copy `artifacts/IndicoInk-Windows-x64.zip` to the device. In File Explorer, choose **Extract All**, open the extracted folder and double-click **IndicoInk.exe**. Keep the other files in that folder alongside the executable.
+To run on another Windows 11 PC or tablet, copy `IndicoInk-Windows-x64.zip` for an Intel or AMD PC or `IndicoInk-Windows-arm64.zip` for a Windows on Arm PC. In File Explorer, choose **Extract All**, open the extracted folder and double-click **IndicoInk.exe**. Keep the other files in that folder alongside the executable.
 
 Open `artifacts/IndicoInk-x64/IndicoInk.exe` after publishing, or run from source on x64 Windows with the .NET 10 SDK and Visual Studio Windows application development tools.
 
@@ -41,15 +41,16 @@ A refresh preserves annotated material that disappeared upstream. **Materials an
 
 ```powershell
 pwsh -NoProfile -File scripts/Package.ps1
+pwsh -NoProfile -File scripts/Package.ps1 -Architecture arm64
 ```
 
-The script produces a self-contained x64 folder and portable ZIP under `artifacts`. Ordinary GitHub builds run the core and native checks and offer the ZIP as a workflow artifact.
+The script produces a self-contained app folder and portable ZIP under `artifacts` for the selected architecture. GitHub builds run the core and native checks on Windows x64 and upload portable ZIPs for both architectures.
 
 **One-time release setup.** Create the `windows-release` GitHub environment and restrict it to release tags with the pattern `[0-9]*.[0-9]*.[0-9]*`. From the Windows account holding the IndicoInk signing key, use PowerShell 7 and an authenticated GitHub CLI to run `./scripts/ConfigureReleaseSigning.ps1 -Repository OWNER/REPOSITORY`. This puts the signing credential directly into the environment secret `WINDOWS_SIGNING_CREDENTIAL`. The tracked `packaging/IndicoInk.cer` contains only the public certificate. Before it expires in December 2029, distribute the replacement public certificate and update the secret and fingerprint together.
 
-Publishing a GitHub Release, including a prerelease, triggers the installer workflow. Use tags such as `1.0.0b1`, `1.0.0b2`, and `1.0.0`, in that order. For a beta, select **Set as a pre-release** on GitHub. The MSIX revision is the beta number (1–65534), or 65535 for the final release, so Windows can upgrade from any beta to the final release. The workflow signs and timestamps the installer and attaches the MSIX, public certificate, and portable ZIP to that release. Configure the repository to allow assets to be attached after publication.
+Publishing a GitHub Release, including a prerelease, triggers the installer workflow. Use tags such as `1.0.0b1`, `1.0.0b2`, and `1.0.0`, in that order. For a beta, select **Set as a pre-release** on GitHub. The MSIX revision is the beta number (1–65534), or 65535 for the final release, so Windows can upgrade from any beta to the final release. The workflow signs and timestamps both MSIX installers and attaches them, both portable ZIPs, and the public certificate to the release. Configure the repository to allow assets to be attached after publication.
 
-**Install a GitHub release.** Download `IndicoInk.cer` and `IndicoInk-Native-x64.msix` from the release. For the first installation, check the public certificate fingerprint with `Get-FileHash .\IndicoInk.cer -Algorithm SHA256`. The GitHub preview certificate fingerprint is `78E003E0C2B036ABDA5E32B3E1BBDFF5AF001F569679F711D14786BAEABCA700`. In an administrator PowerShell window, run `Import-Certificate -FilePath .\IndicoInk.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`, then open the MSIX in File Explorer. Later releases signed with this certificate reuse that trust. The portable ZIP also runs without certificate installation. [Microsoft's MSIX installation guidance](https://learn.microsoft.com/en-us/windows/msix/msix-troubleshooting-guide)
+**Install a GitHub release.** Download `IndicoInk.cer` and the installer for your device (`IndicoInk-Native-x64.msix` or `IndicoInk-Native-arm64.msix`). For the first installation, check the public certificate fingerprint with `Get-FileHash .\IndicoInk.cer -Algorithm SHA256`. The GitHub preview certificate fingerprint is `78E003E0C2B036ABDA5E32B3E1BBDFF5AF001F569679F711D14786BAEABCA700`. In an administrator PowerShell window, run `Import-Certificate -FilePath .\IndicoInk.cer -CertStoreLocation Cert:\LocalMachine\TrustedPeople`, then open the MSIX in File Explorer. Later releases signed with this certificate reuse that trust. The portable ZIP also runs without certificate installation. [Microsoft's MSIX installation guidance](https://learn.microsoft.com/en-us/windows/msix/msix-troubleshooting-guide)
 
 ## Checks
 

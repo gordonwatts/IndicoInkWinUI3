@@ -1,3 +1,5 @@
+param([ValidateSet('x64', 'arm64')][string]$Architecture = 'x64')
+
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_EVENT_NAME -ne 'release') { throw 'MSIX packaging requires a published GitHub release.' }
 $releaseEvent = Get-Content -Raw -LiteralPath $env:GITHUB_EVENT_PATH | ConvertFrom-Json
@@ -6,7 +8,7 @@ $version = & "$PSScriptRoot/Get-MsixVersion.ps1" -Tag $releaseEvent.release.tag_
 
 $repo = Split-Path $PSScriptRoot
 $out = Join-Path $repo 'artifacts'
-$publish = Join-Path $out 'IndicoInk-x64'
+$publish = Join-Path $out "IndicoInk-$Architecture"
 $brand=New-Item -ItemType Directory -Force "$publish/Brand"
 Add-Type -AssemblyName System.Drawing
 $ico=[Drawing.Icon]::new("$repo/src/IndicoInk/Assets/indicoink.ico",256,256)
@@ -21,9 +23,10 @@ try {
 
 [xml]$manifest = Get-Content -Raw "$repo/packaging/AppxManifest.xml"
 $manifest.Package.Identity.Version = $version
+$manifest.Package.Identity.ProcessorArchitecture = $Architecture
 $manifest.Save("$publish/AppxManifest.xml")
 $kits = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' 'KitsRoot10'
 $tool = Get-ChildItem "$kits/bin/*/x64/makeappx.exe" | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 if (!$tool) { throw 'Install the Windows SDK packaging tools.' }
-& $tool.FullName pack /o /d $publish /p "$out/IndicoInk-Native-x64.msix"
+& $tool.FullName pack /o /d $publish /p "$out/IndicoInk-Native-$Architecture.msix"
 if ($LASTEXITCODE) { throw 'MSIX packaging failed.' }

@@ -18,3 +18,9 @@ jobs:
           name: IndicoInk-portable-x64
           path: artifacts/IndicoInk-Windows-x64.zip
           if-no-files-found: error
+      - run: ./scripts/Package.ps1 -Architecture arm64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: IndicoInk-portable-arm64
+          path: artifacts/IndicoInk-Windows-arm64.zip
+          if-no-files-found: error

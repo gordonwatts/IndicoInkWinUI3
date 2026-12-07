@@ -1,3 +1,5 @@
+param([ValidateSet('x64', 'arm64')][string[]]$Architecture = @('x64'))
+
 $ErrorActionPreference = 'Stop'
 if ($env:GITHUB_EVENT_NAME -ne 'release' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
     throw 'Run release signing on the disposable GitHub-hosted Windows release runner.'
@@ -6,7 +8,6 @@ if (!$env:SIGNING_CREDENTIAL) { throw 'Configure WINDOWS_SIGNING_CREDENTIAL in t
 $repo = Split-Path $PSScriptRoot
 $publicFile = Join-Path $repo 'packaging/IndicoInk.cer'
 $public = [Security.Cryptography.X509Certificates.X509Certificate2]::new($publicFile)
-$package = Join-Path $repo 'artifacts/IndicoInk-Native-x64.msix'
 $kits = Get-ItemPropertyValue 'HKLM:\SOFTWARE\Microsoft\Windows Kits\Installed Roots' 'KitsRoot10'
 $tool = Get-ChildItem "$kits/bin/*/x64/signtool.exe" | Sort-Object { [version]$_.Directory.Parent.Name } -Descending | Select-Object -First 1
 if (!$tool) { throw 'Install the Windows SDK signing tools.' }
@@ -18,8 +19,11 @@ try {
     $password = ConvertTo-SecureString $credential.password -AsPlainText -Force
     $signer = Import-PfxCertificate -FilePath $pfx -Password $password -CertStoreLocation Cert:\CurrentUser\My
     if ($signer.Thumbprint -ne $public.Thumbprint -or !$signer.HasPrivateKey) { throw 'Signing key does not match the public certificate.' }
-    & $tool.FullName sign /s My /sha1 $public.Thumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $package
-    if ($LASTEXITCODE) { throw 'Signing or timestamping failed.' }
+    foreach ($target in $Architecture) {
+        $package = Join-Path $repo "artifacts/IndicoInk-Native-$target.msix"
+        & $tool.FullName sign /s My /sha1 $public.Thumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $package
+        if ($LASTEXITCODE) { throw "Signing or timestamping failed for $target." }
+    }
 } finally {
     [IO.File]::Delete($pfx)
 }

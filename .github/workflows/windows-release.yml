@@ -21,12 +21,18 @@ jobs:
       - run: dotnet run --project tests/NativeChecks -c Release
       - run: ./scripts/Package.ps1
       - run: ./scripts/PackageRelease.ps1
-      - name: Sign and timestamp the installer
+      - run: ./scripts/Package.ps1 -Architecture arm64
+      - run: ./scripts/PackageRelease.ps1 -Architecture arm64
+      - name: Sign and timestamp both installers
         env:
           SIGNING_CREDENTIAL: ${{ secrets.WINDOWS_SIGNING_CREDENTIAL }}
-        run: ./scripts/SignRelease.ps1
-      - name: Attach signed installer, public certificate, and portable ZIP
+        run: ./scripts/SignRelease.ps1 -Architecture x64,arm64
+      - name: Attach signed installers, public certificate, and portable ZIPs
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ github.event.release.tag_name }}
-        run: gh release upload "$env:RELEASE_TAG" artifacts/IndicoInk-Native-x64.msix packaging/IndicoInk.cer artifacts/IndicoInk-Windows-x64.zip --clobber
+        run: >-
+          gh release upload "$env:RELEASE_TAG"
+          artifacts/IndicoInk-Native-x64.msix artifacts/IndicoInk-Native-arm64.msix
+          artifacts/IndicoInk-Windows-x64.zip artifacts/IndicoInk-Windows-arm64.zip
+          packaging/IndicoInk.cer --clobber
