@@ -18,7 +18,7 @@ try {
     $password = ConvertTo-SecureString $credential.password -AsPlainText -Force
     $signer = Import-PfxCertificate -FilePath $pfx -Password $password -CertStoreLocation Cert:\CurrentUser\My
     if ($signer.Thumbprint -ne $public.Thumbprint -or !$signer.HasPrivateKey) { throw 'Signing key does not match the public certificate.' }
-    & $tool.FullName sign /s My /sha1 $public.Thumbprint /fd SHA256 /tr https://timestamp.digicert.com /td SHA256 $package
+    & $tool.FullName sign /s My /sha1 $public.Thumbprint /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $package
     if ($LASTEXITCODE) { throw 'Signing or timestamping failed.' }
     # Only the disposable verifier needs a trust anchor for this self-signed leaf.
     Import-Certificate -FilePath $publicFile -CertStoreLocation Cert:\CurrentUser\Root | Out-Null
