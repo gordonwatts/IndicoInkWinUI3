@@ -1,11 +1,14 @@
-param([string]$OutputDirectory)
+param(
+    [string]$OutputDirectory,
+    [ValidateSet('x64', 'arm64')][string]$Architecture = 'x64'
+)
 $ErrorActionPreference='Stop'
 $repo=Split-Path $PSScriptRoot
 $out=if($OutputDirectory){[IO.Path]::GetFullPath($OutputDirectory)}else{Join-Path $repo 'artifacts'}
-$publish=Join-Path $out 'IndicoInk-x64'
-dotnet publish "$repo/src/IndicoInk" -c Release -r win-x64 --self-contained true -p:DebugType=None -p:DebugSymbols=false -o $publish
+$publish=Join-Path $out "IndicoInk-$Architecture"
+dotnet publish "$repo/src/IndicoInk" -c Release -r "win-$Architecture" --self-contained true -p:DebugType=None -p:DebugSymbols=false -o $publish
 if($LASTEXITCODE){throw 'Publishing failed.'}
-$zip=Join-Path $out 'IndicoInk-Windows-x64.zip'
+$zip=Join-Path $out "IndicoInk-Windows-$Architecture.zip"
 $temporaryZip="$zip.$([guid]::NewGuid()).tmp"
 try {
     [IO.Compression.ZipFile]::CreateFromDirectory($publish,$temporaryZip)
