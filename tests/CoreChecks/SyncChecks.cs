@@ -1,0 +1,237 @@
+using System.Diagnostics;
+using IndicoInk.Core;
+
+internal static class SyncChecks
+{
+    internal static async Task RunApp(string executable, Conference conference, Book deck, Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("IndicoInk-sync-app-").FullName;
+        var processes = new List<Process>();
+        try
+        {
+            var exchange = Directory.CreateDirectory(Path.Combine(root, "shared")).FullName;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
+            var ct = timeout.Token;
+            // Use the actual app executable to pair the folder and verify its worker startup.
+            var result = await FolderSync.Run(executable, new(exchange, null), ct);
+            if (result.Error != null || result.Workspace == Guid.Empty)
+                throw new IOException(result.Error ?? "The WinUI folder worker could not create a library.");
+            using var first = new Library(Path.Combine(root, "first"));
+            using var second = new Library(Path.Combine(root, "second"));
+            first.Save(conference);
+            var notebook = deck with { Deck = Book.Notebook };
+            first.Change(first.Open(notebook), [new(1, null,
+                new(Mark.NewId(), "#111111", 2, [new(.4f, .4f)], "From the other profile"))]);
+            foreach (var profile in new[] { first, second })
+            {
+                profile.ConnectSync(new(exchange, result.Workspace));
+                var settings = new ProcessStartInfo(executable)
+                {
+                    UseShellExecute = false,
+                    WindowStyle = ProcessWindowStyle.Hidden,
+                };
+                settings.Environment["INDICOINK_NATIVE_DATA"] = profile.Folder;
+                processes.Add(Process.Start(settings) ?? throw new IOException("Could not launch the WinUI app."));
+            }
+            while (second.Get(conference.Url) == null || second.Marks(second.Open(notebook), 1).Count == 0)
+            {
+                if (processes.Any(p => p.HasExited))
+                    throw new IOException("A WinUI test instance exited before syncing.");
+                await Task.Delay(300, ct);
+            }
+            check(second.Marks(second.Open(notebook), 1).Single().Text == "From the other profile",
+                "two running WinUI instances exchange an editable notebook through the app worker");
+
+            // Let startup reconciliation complete before checking for extra scans.
+            await Task.Delay(1500, ct);
+            var checkedBefore = second.Setting<System.Text.Json.JsonElement>("syncActivity").GetProperty("Checked").GetString();
+            var outside = Path.Combine(root, "outside");
+            using var publisher = new Library(outside);
+            publisher.Save(conference);
+            publisher.Change(publisher.Open(notebook), [new(1, null,
+                new(Mark.NewId(), "#111111", 2, [new(.2f, .4f)], "Arrived while idle"))]);
+            publisher.ConnectSync(new(exchange, result.Workspace));
+            var clock = Stopwatch.StartNew();
+            var published = await FolderSync.Run(executable, new(exchange, result.Workspace,
+                Publish: [.. publisher.SyncOutbox(8)]), ct);
+            if (published.Published.Length == 0)
+                throw new IOException(published.Error ?? "The outside profile did not publish.");
+            while (!second.Marks(second.Open(notebook), 1).Any(mark => mark.Text == "Arrived while idle")
+                && !second.Marks(second.Open(notebook), 2).Any(mark => mark.Text == "Arrived while idle"))
+            {
+                if (clock.Elapsed >= TimeSpan.FromSeconds(8))
+                    throw new TimeoutException("A new file did not trigger an import before the old scan interval.");
+                await Task.Delay(100, ct);
+            }
+            check(true, $"incoming files wake the idle watcher in {clock.Elapsed.TotalMilliseconds:F0} ms");
+            // The activity record changes on full scans, including empty ones.
+            await Task.Delay(TimeSpan.FromSeconds(17), ct);
+            var checkedAfter = second.Setting<System.Text.Json.JsonElement>("syncActivity").GetProperty("Checked").GetString();
+            check(checkedBefore != null && checkedBefore == checkedAfter,
+                "watcher delivery uses targeted reads and the app stays idle across the old scan interval");
+        }
+        finally
+        {
+            foreach (var process in processes)
+            {
+                using (process)
+                {
+                    if (!process.HasExited && (!process.CloseMainWindow() || !process.WaitForExit(3000)))
+                    {
+                        process.Kill();
+                        process.WaitForExit(3000);
+                    }
+                }
+            }
+            Directory.Delete(root, true);
+        }
+    }
+
+    internal static async Task Run(Conference conference, Book source, Action<bool, string> check)
+    {
+        var root = Directory.CreateTempSubdirectory("IndicoInk-sync-").FullName;
+        try
+        {
+            var folder = Directory.CreateDirectory(Path.Combine(root, "exchange")).FullName;
+            var left = Path.Combine(root, "tablet");
+            var right = Path.Combine(root, "laptop");
+            var executable = Environment.ProcessPath!;
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+            var ct = timeout.Token;
+            async Task<FolderResult> Exchange(FolderRequest request)
+            {
+                var result = await FolderSync.Run(executable, request, ct);
+                if (result.Error != null)
+                    throw new IOException(result.Error);
+                return result;
+            }
+            var workspace = (await Exchange(new(folder, null))).Workspace;
+            check(workspace != Guid.Empty, "a separate process pairs a disposable folder");
+            var unrelated = Directory.CreateDirectory(Path.Combine(root, "unrelated")).FullName;
+            var other = await Exchange(new(unrelated, null));
+            check(other.Workspace != workspace && (await FolderSync.Run(executable, new(unrelated, workspace), ct)).Error != null,
+                "pairing refuses a different library UUID");
+            var notebook = source with { Deck = Book.Notebook };
+            var unknown = source with { Version = Book.UnknownVersion };
+            var testBytes = await File.ReadAllBytesAsync(Path.Combine(AppContext.BaseDirectory, "multi-page.pdf"), ct);
+            async Task<Book> Cache(Library library, string suffix, bool select)
+            {
+                var pending = library.CachePath(source) + ".download";
+                Directory.CreateDirectory(Path.GetDirectoryName(pending)!);
+                await File.WriteAllBytesAsync(pending, [.. testBytes, .. System.Text.Encoding.UTF8.GetBytes(suffix)], ct);
+                var hash = await Library.PdfHash(pending, ct);
+                library.BindCachedBook(source, pending, hash, select: select);
+                File.Delete(pending);
+                return source with { Version = hash };
+            }
+            static Mark Note(string text) => new(Mark.NewId(), "#111111", 2, [new(.25f, .25f)], text);
+            async Task Publish(Library library)
+            {
+                while (library.PendingSync > 0)
+                {
+                    var result = await Exchange(new(folder, workspace, Publish: [.. library.SyncOutbox(16)]));
+                    if (result.Published.Length == 0)
+                        throw new IOException("The worker did not publish queued records.");
+                    foreach (var id in result.Published)
+                        library.PublishedSync(id);
+                }
+            }
+            async Task Receive(Library library, bool reverse = false)
+            {
+                var seen = library.SeenSyncFiles();
+                var files = (await Exchange(new(folder, workspace, List: true))).Files
+                    .Where(f => !seen.Contains(f.Id));
+                if (reverse)
+                    files = files.Reverse();
+                foreach (var part in files.Chunk(8))
+                {
+                    var read = (await Exchange(new(folder, workspace, Read: part))).Files
+                        .Select(f => (f.Id, f.Body!)).ToArray();
+                    library.ImportSync(read);
+                    while (library.ImportSync([]) > 0) { }
+                    check(library.ImportSync(read) == 0, "duplicate delivery is idempotent");
+                }
+                library.ImportSync([]);
+                check(library.WaitingSync == 0, "deferred edits materialize once their agenda arrives");
+            }
+
+            Book original;
+            Mark shared;
+            using (var tablet = new Library(left))
+            {
+                tablet.Save(conference);
+                tablet.Bookmark(source.Event, source.Talk, true);
+                // A workspace with no original cached bytes must remain explicitly unknown.
+                tablet.Change(tablet.Open(unknown), [new(1, null, Note("Legacy ink"))]);
+                original = await Cache(tablet, "", select: true);
+                shared = Note("Shared text");
+                tablet.Change(tablet.Open(original), [new(1, null, shared)]);
+                tablet.Change(tablet.Open(notebook), [new(1, null, Note("First page"))]);
+                tablet.SetSlideLink(tablet.Open(notebook), 1, new(original.Deck, original.Version!, 1));
+                tablet.ConnectSync(new(folder, workspace));
+                check(tablet.PendingSync > 0, "original library is queued on first connection");
+            }
+            using var laptop = new Library(right);
+            laptop.ConnectSync(new(folder, workspace));
+            using var reopened = new Library(left);
+            await Publish(reopened);
+            await Receive(laptop, reverse: true);
+            check(laptop.Events().Single().Url == source.Event && laptop.Bookmarks(source.Event).Contains(source.Talk),
+                "a fresh profile discovers the agenda and bookmark");
+            check(!File.Exists(laptop.CachePath(original)) && laptop.Marks(laptop.Open(original), 1).Single().Text == "Shared text",
+                "editable marks arrive without copying PDF cache bytes");
+            check(laptop.SlideLink(laptop.Open(notebook), 1) == new SlideReference(original.Deck, original.Version!, 1),
+                "a notebook reference retains the original slide version");
+
+            var leftNote = Note("Tablet's offline page");
+            var rightNote = Note("Laptop's offline page");
+            foreach (var (device, text, page) in new[] { (reopened, "Tablet text", leftNote), (laptop, "Laptop text", rightNote) })
+            {
+                var deck = device.Open(original);
+                device.Change(deck, [new(1, shared, shared with { Text = text }), new(1, null, Note(text + " stroke") with { Text = null })]);
+                var notes = device.Open(notebook);
+                device.Change(notes, [new(2, null, page)]);
+                device.SetSlideLink(notes, 2, new(original.Deck, original.Version!, device == reopened ? 1 : 2));
+                device.SaveView(deck, new(2, 1.75f));
+            }
+            var newer = await Cache(laptop, "\n% new bytes\n", select: true);
+            check(laptop.Pages(laptop.Open(newer)).Count == 0, "updated bytes open with a separate annotation workspace");
+            await Publish(reopened);
+            await Publish(laptop);
+            await Receive(reopened, reverse: true);
+            await Receive(laptop);
+            foreach (var device in new[] { reopened, laptop })
+            {
+                var merged = device.Marks(device.Open(original), 1);
+                check(merged.Count == 4 && merged.Select(m => m.Text).OfType<string>().Order().SequenceEqual(
+                    new[] { "Laptop text", "Tablet text" }), "offline strokes merge and both edited text notes survive");
+                var notes = device.Open(notebook);
+                check(device.Pages(notes).SequenceEqual(new[] { 1, 2, 3 }), "both independently appended notebook pages survive");
+                foreach (int page in new[] { 2, 3 })
+                {
+                    var text = device.Marks(notes, page).Single().Text;
+                    var link = device.SlideLink(notes, page);
+                    check(link != null && link.Version == original.Version && link.Slide == (text == leftNote.Text ? 1 : 2),
+                        "reordering keeps the notebook page and its reference together");
+                }
+                check(device.View(device.Open(original)).Zoom == 1.75f && !device.HasHistory(device.Open(original), false),
+                    "the local viewport is preserved and stale undo is cleared after merge");
+                check(device.Marks(device.Open(unknown), 1).Single().Text == "Legacy ink",
+                    "legacy ink without original bytes does not attach to a later download");
+            }
+            var oldStroke = reopened.Marks(reopened.Open(original), 1).First(m => m.Text == null);
+            reopened.Change(reopened.Open(original), [new(1, oldStroke, null)]);
+            await Publish(reopened);
+            await Receive(laptop);
+            check(laptop.Marks(laptop.Open(original), 1).All(m => m.Id != oldStroke.Id), "an observed erase propagates");
+            reopened.Delete(source.Event);
+            check(reopened.Events().Count == 0 && laptop.Events().Count == 1, "hiding a conference affects only the local library");
+            reopened.Touch(source.Event);
+            check(reopened.Events().Count == 1, "opening a hidden conference restores its local visibility");
+        }
+        finally
+        {
+            Directory.Delete(root, true);
+        }
+    }
+}

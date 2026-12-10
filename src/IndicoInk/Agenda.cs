@@ -110,13 +110,14 @@ public sealed partial class MainWindow
                 return;
             }
             Button? reveal = null;
-            void ToggleBookmark(Talk t)
+            void ToggleBookmark(Talk t) => Run(_ =>
             {
                 bool add = !bookmarks.Contains(t.Id);
                 Db.Bookmark(ev.Url, t.Id, add);
                 if (add) bookmarks.Add(t.Id); else bookmarks.Remove(t.Id);
                 Populate();
-            }
+                return Task.CompletedTask;
+            });
             void Reveal(Talk t)
             {
                 day = t.Day;
@@ -506,11 +507,12 @@ public sealed partial class MainWindow
                 ),
                 16
             ),
-            Tools(Btn(marked ? "★ Remove bookmark" : "☆ Bookmark", () =>
+            Tools(Btn(marked ? "★ Remove bookmark" : "☆ Bookmark", () => Run(_ =>
                 {
                     Db.Bookmark(ev.Url, t.Id, !marked);
                     Details(t);
-                }), Btn("Open notebook", () => Run(ct => OpenWorkspace(t, null, ct))), Btn("Export talk", () => Run(ct => Export(t, ct))), Btn("Contribution URL", () => Run(_ => Launch(t.Url))), Btn("Copy URL", () => Copy(t.Url)))
+                    return Task.CompletedTask;
+                })), Btn("Open notebook", () => Run(ct => OpenWorkspace(t, null, ct))), Btn("Export talk", () => Run(ct => Export(t, ct))), Btn("Contribution URL", () => Run(_ => Launch(t.Url))), Btn("Copy URL", () => Copy(t.Url)))
         );
         if (t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/"))
             panel.Children.Add(Btn("Open linked agenda", () => OpenLinkedAgenda(t)));
@@ -534,14 +536,33 @@ public sealed partial class MainWindow
             if (m.IsSlide)
                 actions.Children.Add(Btn("Open slides", () => Run(ct => OpenWorkspace(t, m, ct))));
             if (m.IsSlide && m.Url != selected)
-                actions.Children.Add(Btn("Set as default", () => { Db.Select(b); Details(t); }));
+                actions.Children.Add(Btn("Set as default", () => Run(_ =>
+                {
+                    Db.Select(b);
+                    Details(t);
+                    return Task.CompletedTask;
+                })));
             if (m.IsSlide && File.Exists(Db.CachePath(b)))
                 actions.Children.Add(
                     Btn("Check for updated slides", () => Run(ct => CheckVersion(b, m, ct)))
                 );
             actions.Children.Add(Btn("Open URL", () => Run(_ => Launch(m.Url))));
             actions.Children.Add(Btn("Copy URL", () => Copy(m.Url)));
-            panel.Children.Add(Surface(Column(materialHeading, actions), 12));
+            var versions = Column(materialHeading, actions);
+            foreach (var prior in Db.AnnotatedVersions(b)
+                .Where(v => v.Version != Db.CachedVersion(b) || !File.Exists(Db.CachePath(v))))
+            {
+                var available = prior.Version != Book.UnknownVersion && File.Exists(Db.CachePath(prior));
+                var versionLabel = prior.Version == Book.UnknownVersion ? "Original PDF version unknown"
+                    : $"Annotated version {prior.Version![..10]}";
+                versions.Children.Add(Row(Label(versionLabel),
+                    Btn(available ? "Open saved version" : "Open ink and text",
+                        () => Run(ct => OpenWorkspace(t, m, ct, prior.Version, !available)))));
+                if (!available && prior.Version != Book.UnknownVersion)
+                    versions.Children.Add(Btn("Try downloading this version",
+                        () => Run(ct => OpenWorkspace(t, m, ct, prior.Version))));
+            }
+            panel.Children.Add(Surface(versions, 12));
         }
         if (!t.Materials.Any(m => m.IsSlide))
             panel.Children.Add(Label("No slide deck is attached. Use the notebook for this talk."));
@@ -558,17 +579,9 @@ public sealed partial class MainWindow
         {
             Report("Checking " + m.Title + "…");
             await WithKey(() => Decks.FetchTo(book, m, candidate, ct));
-            static async Task<string> Hash(string path, CancellationToken token)
-            {
-                await using var data = File.OpenRead(path);
-                return Convert
-                    .ToHexString(
-                        await System.Security.Cryptography.SHA256.HashDataAsync(data, token)
-                    )
-                    .ToLowerInvariant();
-            }
-            string digest = await Hash(candidate, ct);
-            if (digest == await Hash(current, ct))
+            string digest = await Library.PdfHash(candidate, ct);
+            var original = await Library.PdfHash(current, ct);
+            if (digest == original)
             {
                 Report("The cached slides are current.");
                 return;
@@ -577,10 +590,10 @@ public sealed partial class MainWindow
             if (
                 annotated > 0
                 && !await Dialog(
-                    "Replace annotated slides?",
-                    $"The downloaded deck has changed. Replacing it discards the ink and text on {annotated} annotated page(s) of this deck.",
-                    "Replace and discard",
-                    "Keep annotated copy"
+                    "Use updated slides?",
+                    $"The earlier PDF and its {annotated} annotated page(s) will be available in Materials and details.",
+                    "Use updated slides",
+                    "Keep current slides"
                 )
             )
             {
@@ -588,7 +601,9 @@ public sealed partial class MainWindow
                 return;
             }
             ct.ThrowIfCancellationRequested();
-            Db.ReplaceCachedBook(book, candidate, digest);
+            if (Db.CachedVersion(book) == null)
+                Db.BindCachedBook(book, current, original, adoptLegacy: true);
+            Db.BindCachedBook(book, candidate, digest);
             Report("Updated cached slides.");
         }
         finally
@@ -630,13 +645,14 @@ public sealed partial class MainWindow
         Report($"{jobs.Count} slide decks available offline.");
     }
 
-    private async Task OpenWorkspace(Talk t, Material? material, CancellationToken ct)
+    private async Task OpenWorkspace(Talk t, Material? material, CancellationToken ct,
+        string? documentVersion = null, bool annotationsOnly = false)
     {
         var ev = conference!;
         var version = navigationVersion;
-        var b = new Book(ev.Url, t.Id, material?.Url ?? Book.Notebook);
+        var b = new Book(ev.Url, t.Id, material?.Url ?? Book.Notebook, documentVersion);
         string? path = null;
-        if (material != null)
+        if (material != null && !annotationsOnly)
         {
             Report((File.Exists(Db.CachePath(b)) ? "Opening " : "Downloading ") + material.Title + "…");
             var progress = new Progress<long>(n =>
@@ -651,6 +667,7 @@ public sealed partial class MainWindow
                         ((IProgress<long>)progress).Report(n);
                     }
                 }));
+            b = b with { Version = b.Version ?? Db.CachedVersion(b) };
         }
         ct.ThrowIfCancellationRequested();
         if (navigationVersion != version) return;
@@ -672,7 +689,7 @@ public sealed partial class MainWindow
         }
         viewer?.Dispose();
         viewer = next;
-        if (material != null) Db.Select(b);
+        if (material != null && documentVersion == null) Db.Select(b);
         talk = t;
         if (reader.Children.Count > 1) reader.Children.RemoveAt(0);
         reader.Children.Insert(0, next.Root);
@@ -682,20 +699,26 @@ public sealed partial class MainWindow
         Report("");
     }
 
-    internal void LoadReference(Workspace source, Material material) => Run(async ct =>
+    internal void LoadReference(Workspace source, Material material, string? version = null) => Run(async ct =>
     {
-        var book = source.Book with { Deck = material.Url };
+        var book = source.Book with { Deck = material.Url, Version = version };
         await WithKey(() => Decks.Fetch(book, material, ct));
         if (viewer == source)
+        {
+            source.SavePosition();
             await OpenWorkspace(source.Talk, null, ct);
+        }
     });
 
     internal string ReaderBackLabel => section == "Search" ? "Back to search" : "Back to agenda";
 
     internal void BackToAgenda() => Show(section == "Search" ? "Search" : "Agenda");
 
-    internal void SwitchWorkspace(Talk t, Material? m) => Run(ct => OpenWorkspace(t, m, ct),
-        m == null ? "Opening notebook…" : "Opening " + m.Title + "…");
+    internal void SwitchWorkspace(Talk t, Material? m) => Run(ct =>
+    {
+        viewer?.SavePosition();
+        return OpenWorkspace(t, m, ct);
+    }, m == null ? "Opening notebook…" : "Opening " + m.Title + "…");
 
     internal void ExportTalk(Talk t) => Run(ct => Export(t, ct));
 
@@ -732,6 +755,7 @@ public sealed partial class MainWindow
                         },
                         ct
                     );
+                    ScheduleFolderSync();
                     Show("Library");
                     Report(
                         $"Imported {result.Events} conferences, {result.Marks} annotations and {result.Files} cached decks."
@@ -750,7 +774,7 @@ public sealed partial class MainWindow
             SavePrefs();
         };
         local.Children.Add(logging);
-        var p = Column(Surface(local, 12));
+        var p = Column(Surface(local, 12), SyncSettings());
         var palette = Tools();
         for (var i = 0; i < Prefs.Colors.Length; i++)
         {

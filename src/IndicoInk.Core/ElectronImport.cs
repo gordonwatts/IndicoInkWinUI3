@@ -133,7 +133,7 @@ public sealed partial class Library
                             .Concat(mapped.Where(t => existing.Talks.All(x => x.Id != t.Id)))
                             .ToList(),
                     };
-            var staged = new List<(string Temp, string Final)>();
+            var staged = new List<string>();
             try
             {
                 Atomic(() =>
@@ -155,6 +155,32 @@ public sealed partial class Library
                                     ? Book.Notebook
                                     : d["source_url"]
                             );
+                            if (!key.IsNotebook)
+                            {
+                                key = key with { Version = Book.UnknownVersion };
+                                if (Regex.IsMatch(eventId, "^[a-zA-Z0-9_-]+$")
+                                    && Regex.IsMatch(d["id"], "^[a-zA-Z0-9_-]+$"))
+                                {
+                                    var file = Path.Combine(cache, eventId, d["id"] + ".pdf");
+                                    if (File.Exists(file))
+                                    {
+                                        var active = key with { Version = null };
+                                        var targetPath = CachePath(active);
+                                        Directory.CreateDirectory(Path.GetDirectoryName(targetPath)!);
+                                        var temp = targetPath + "." + Guid.NewGuid().ToString("N") + ".tmp";
+                                        staged.Add(temp);
+                                        File.Copy(file, temp);
+                                        using var pdf = File.OpenRead(temp);
+                                        var hash = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(pdf));
+                                        pdf.Close();
+                                        key = key with { Version = hash };
+                                        if (!File.Exists(CachePath(key)))
+                                            files++;
+                                        BindCachedBook(active, temp, hash,
+                                            select: CachedVersion(active) == null && !File.Exists(targetPath));
+                                    }
+                                }
+                            }
                             var target = Open(key);
                             if (
                                 d["selected"] == "1"
@@ -260,35 +286,16 @@ public sealed partial class Library
                                     new(Math.Max(page, 1), 1, 0, 0, Math.Max(1, pages))
                                 );
                             }
-                            var final = CachePath(key);
-                            if (
-                                key.IsNotebook
-                                || File.Exists(final)
-                                || !Regex.IsMatch(eventId, "^[a-zA-Z0-9_-]+$")
-                                || !Regex.IsMatch(d["id"], "^[a-zA-Z0-9_-]+$")
-                            )
-                                continue;
-                            var file = Path.Combine(cache, eventId, d["id"] + ".pdf");
-                            if (!File.Exists(file))
-                                continue;
-                            Directory.CreateDirectory(Path.GetDirectoryName(final)!);
-                            var temp = final + "." + Guid.NewGuid().ToString("N") + ".tmp";
-                            staged.Add((temp, final));
-                            File.Copy(file, temp);
                         }
                     }
-                    foreach (var f in staged)
-                    {
-                        File.Move(f.Temp, f.Final);
-                        files++;
-                    }
+                    SeedSync();
                 });
                 imported++;
             }
             finally
             {
                 foreach (var f in staged)
-                    File.Delete(f.Temp);
+                    File.Delete(f);
             }
         }
         return (imported, marks, files);

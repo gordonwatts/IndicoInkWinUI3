@@ -10,7 +10,7 @@ public sealed partial class Library : IDisposable
     private readonly SqliteConnection db;
     public string Folder { get; }
 
-    public Library(string folder)
+    public Library(string folder, bool initialize = true)
     {
         Folder = Path.GetFullPath(folder);
         Directory.CreateDirectory(Folder);
@@ -22,6 +22,11 @@ public sealed partial class Library : IDisposable
             }.ToString()
         );
         db.Open();
+        if (!initialize)
+        {
+            Exec("PRAGMA foreign_keys=ON");
+            return;
+        }
         Exec(
             """
             PRAGMA foreign_keys=ON;
@@ -38,6 +43,20 @@ public sealed partial class Library : IDisposable
             CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, data TEXT);
             """
         );
+        CreateSyncSchema();
+        if (!Setting<bool>("versionedBooks"))
+            Atomic(() =>
+            {
+                // The older cache schema tracked a selected hash, while the book
+                // itself still used the deck URL as its key.
+                Exec(
+                    """
+                    UPDATE books SET deck='revision:' || c.hash || ':' || books.deck
+                    FROM cache_versions c
+                    WHERE books.event=c.event AND books.talk=c.talk AND books.deck=c.deck
+                    """);
+                Setting("versionedBooks", true);
+            });
     }
 
     private SqliteCommand Command(string sql, params object?[] args)
@@ -65,10 +84,16 @@ public sealed partial class Library : IDisposable
         return rows;
     }
 
+    private int transactionDepth;
+    private bool notifySync;
+    public event Action? SyncEditsQueued;
+
     private void Atomic(Action action)
     {
         var savepoint = "atomic_" + Guid.NewGuid().ToString("N");
         Exec("SAVEPOINT " + savepoint);
+        var previousNotice = notifySync;
+        transactionDepth++;
         try
         {
             action();
@@ -76,9 +101,19 @@ public sealed partial class Library : IDisposable
         }
         catch
         {
+            notifySync = previousNotice;
             Exec("ROLLBACK TO " + savepoint);
             Exec("RELEASE " + savepoint);
             throw;
+        }
+        finally
+        {
+            transactionDepth--;
+        }
+        if (transactionDepth == 0 && notifySync)
+        {
+            notifySync = false;
+            SyncEditsQueued?.Invoke();
         }
     }
 
@@ -88,9 +123,31 @@ public sealed partial class Library : IDisposable
 
     public List<(string Url, string Title, string Dates, long Opened)> Events() =>
         Rows(
-            "SELECT url,json_extract(data,'$.Title'),json_extract(data,'$.Dates'),opened FROM events ORDER BY opened DESC",
+            """
+            SELECT url,json_extract(data,'$.Title'),json_extract(data,'$.Dates'),opened FROM events
+            WHERE url NOT IN (SELECT event FROM sync_hidden) ORDER BY opened DESC
+            """,
             r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt64(3))
         );
+
+    public List<ConferenceSummary> Summaries(CancellationToken ct)
+    {
+        var totals = Rows(
+            """
+            SELECT b.event,count(*) FROM books b
+            JOIN (SELECT DISTINCT book,page FROM marks) p ON p.book=b.id GROUP BY b.event
+            """,
+            r => (Event: r.GetString(0), Pages: r.GetInt32(1))).ToDictionary(v => v.Event, v => v.Pages);
+        var hiddenAction = SyncConnection != null;
+        return Events().Select(item =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var directory = Path.Combine(Folder, "decks", Links.Hash(item.Url));
+            var cached = Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.pdf").Count() : 0;
+            return new ConferenceSummary(item.Url, item.Title, item.Dates, item.Opened,
+                totals.GetValueOrDefault(item.Url), cached, hiddenAction);
+        }).ToList();
+    }
 
     public Conference? Get(string url) =>
         Rows("SELECT data FROM events WHERE url=$p0", r => Parse<Conference>(r.GetString(0)), url)
@@ -98,7 +155,7 @@ public sealed partial class Library : IDisposable
 
     public void Touch(string url) =>
         Exec(
-            "UPDATE events SET opened=$p1 WHERE url=$p0",
+            "UPDATE events SET opened=$p1 WHERE url=$p0; DELETE FROM sync_hidden WHERE event=$p0",
             url,
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         );
@@ -132,28 +189,41 @@ public sealed partial class Library : IDisposable
         Atomic(() =>
         {
             Exec(
-                "INSERT INTO events VALUES($p0,$p1,$p2) ON CONFLICT(url) DO UPDATE SET data=excluded.data,opened=excluded.opened",
+                """
+                INSERT INTO events VALUES($p0,$p1,$p2) ON CONFLICT(url) DO UPDATE SET
+                data=excluded.data, opened=CASE WHEN $p3 THEN events.opened ELSE excluded.opened END
+                """,
                 merged.Url,
                 Json(merged),
-                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
+                DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+                importingSync
             );
             foreach (var t in merged.Talks)
                 Exec("INSERT OR IGNORE INTO talks(event,id) VALUES($p0,$p1)", merged.Url, t.Id);
+            if (!importingSync && SyncConnection != null)
+            {
+                Exec("DELETE FROM sync_hidden WHERE event=$p0", merged.Url);
+                Record(new("conference", merged.Url), Json(merged));
+            }
         });
         return merged;
     }
 
     public void Delete(string url)
     {
+        if (SyncConnection != null)
+        {
+            Exec("INSERT OR IGNORE INTO sync_hidden VALUES($p0)", url);
+            return;
+        }
         Exec("DELETE FROM events WHERE url=$p0", url);
         var dir = Path.Combine(Folder, "decks", Links.Hash(url));
         if (Directory.Exists(dir))
             Directory.Delete(dir, true);
     }
 
-    public string CachePath(Book book)
-    {
-        var version = Rows(
+    public string? CachedVersion(Book book) =>
+        Rows(
                 "SELECT hash FROM cache_versions WHERE event=$p0 AND talk=$p1 AND deck=$p2",
                 r => r.GetString(0),
                 book.Event,
@@ -161,53 +231,119 @@ public sealed partial class Library : IDisposable
                 book.Deck
             )
             .FirstOrDefault();
-        return VersionPath(book, version);
+
+    public string CachePath(Book book) => VersionPath(book, book.Version ?? CachedVersion(book));
+
+    private string VersionPath(Book b, string? version)
+    {
+        var folder = Path.Combine(Folder, "decks", Links.Hash(b.Event));
+        var key = b.Talk + "\n" + b.Deck;
+        if (version == null)
+            return Path.Combine(folder, Links.Hash(key) + ".pdf");
+        var path = Path.Combine(folder, Links.Hash(key + "\n" + version) + ".pdf");
+        var previous = Path.Combine(folder, Links.Hash(key) + "." + version + ".pdf");
+        if (!File.Exists(path) && File.Exists(previous))
+            File.Move(previous, path);
+        return path;
     }
 
-    private string VersionPath(Book b, string? version) =>
-        Path.Combine(
-            Folder,
-            "decks",
-            Links.Hash(b.Event),
-            Links.Hash(b.Talk + "\n" + b.Deck) + (version == null ? "" : "." + version) + ".pdf"
-        );
-
-    public void ReplaceCachedBook(Book b, string downloaded, string hash)
+    public void BindCachedBook(Book b, string downloaded, string hash, bool adoptLegacy = false,
+        bool select = true)
     {
-        if (hash.Length != 64 || !hash.All(Uri.IsHexDigit))
+        if (!SyncRecord.IsVersion(hash))
             throw new ArgumentException("Invalid content hash.");
-        var previous = CachePath(b);
         var next = VersionPath(b, hash);
         if (!File.Exists(next))
-            File.Move(downloaded, next);
-        // Switch to the validated file and discard the superseded workspace as a
-        // single transaction. A failed transaction still points to the previous PDF.
+        {
+            if (adoptLegacy)
+                File.Copy(downloaded, next);
+            else
+                File.Move(downloaded, next);
+        }
         Atomic(() =>
         {
-            Exec(
-                "INSERT OR REPLACE INTO cache_versions VALUES($p0,$p1,$p2,$p3)",
-                b.Event,
-                b.Talk,
-                b.Deck,
-                hash
-            );
-            Exec(
-                "DELETE FROM books WHERE event=$p0 AND talk=$p1 AND deck=$p2",
-                b.Event,
-                b.Talk,
-                b.Deck
-            );
+            if (adoptLegacy && CachedVersion(b) == null)
+                AdoptLegacyBook(b, hash);
+            if (select)
+                Exec("INSERT OR REPLACE INTO cache_versions VALUES($p0,$p1,$p2,$p3)",
+                    b.Event, b.Talk, b.Deck, hash);
         });
-        if (previous != next)
-            File.Delete(previous);
     }
+
+    private void AdoptLegacyBook(Book book, string hash)
+    {
+        var legacy = Rows("SELECT id FROM books WHERE event=$p0 AND talk=$p1 AND deck=$p2",
+            r => r.GetInt64(0), book.Event, book.Talk, book.Deck);
+        if (legacy.Count == 0)
+            return;
+        var id = legacy.Single();
+        if (Rows("SELECT 1 FROM sync_marks WHERE book=$p0 LIMIT 1", r => r.GetInt32(0), id).Count > 0)
+            return; // Already shared under the unknown version. Keep that association.
+        var exact = book with { Version = hash };
+        var target = Rows("SELECT id FROM books WHERE event=$p0 AND talk=$p1 AND deck=$p2",
+            r => r.GetInt64(0), book.Event, book.Talk, StorageDeck(exact));
+        if (target.Count == 0)
+        {
+            Exec("UPDATE books SET deck=$p1 WHERE id=$p0", id, StorageDeck(exact));
+            return;
+        }
+        var destination = target.Single();
+        foreach (var page in Pages(id))
+        {
+            var existing = Marks(destination, page).ToDictionary(m => m.Id);
+            foreach (var mark in Marks(id, page))
+            {
+                var copy = mark;
+                if (existing.TryGetValue(mark.Id, out var current))
+                {
+                    if (Json(mark) == Json(current))
+                        continue;
+                    copy = mark with { Id = Mark.NewId() };
+                }
+                Exec("INSERT INTO marks VALUES($p0,$p1,$p2,$p3)", destination, page, copy.Id, Json(copy));
+                if (SyncConnection != null)
+                    RecordMark(destination, page, copy.Id, copy);
+            }
+        }
+        if (View(destination) == new ViewState())
+            SaveView(destination, View(id));
+        Exec("DELETE FROM books WHERE id=$p0", id);
+    }
+
+    public static async Task<string> PdfHash(string path, CancellationToken ct)
+    {
+        await using var data = File.OpenRead(path);
+        return Convert.ToHexStringLower(await System.Security.Cryptography.SHA256.HashDataAsync(data, ct));
+    }
+
+    private const string VersionPrefix = "revision:";
+
+    private string StorageDeck(Book book)
+    {
+        var version = book.Version ?? CachedVersion(book);
+        return book.IsNotebook || version is null or Book.UnknownVersion
+            ? book.Deck
+            : VersionPrefix + version + ":" + book.Deck;
+    }
+
+    private static Book ReadBook(string ev, string talk, string deck) => deck.StartsWith(VersionPrefix)
+        ? new(ev, talk, deck[(VersionPrefix.Length + 65)..], deck.Substring(VersionPrefix.Length, 64))
+        : new(ev, talk, deck, deck == Book.Notebook ? null : Book.UnknownVersion);
+
+    public List<Book> AnnotatedVersions(Book book) => Annotated(book.Event)
+        .Where(b => b.Book.Talk == book.Talk && b.Book.Deck == book.Deck)
+        .Select(b => b.Book).ToList();
 
     public HashSet<string> Bookmarks(string url) =>
         Rows("SELECT id FROM talks WHERE event=$p0 AND bookmark=1", r => r.GetString(0), url)
             .ToHashSet();
 
-    public void Bookmark(string url, string id, bool value) =>
+    public void Bookmark(string url, string id, bool value) => Atomic(() =>
+    {
         Exec("UPDATE talks SET bookmark=$p2 WHERE event=$p0 AND id=$p1", url, id, value);
+        if (SyncConnection != null)
+            Record(new("bookmark", url, id), Json(value));
+    });
 
     public string? Selection(string url, string id) =>
         Rows("SELECT selected FROM talks WHERE event=$p0 AND id=$p1", r => r.GetString(0), url, id)
@@ -228,26 +364,27 @@ public sealed partial class Library : IDisposable
 
     public long Open(Book b)
     {
+        var deck = StorageDeck(b);
         Exec(
             "INSERT OR IGNORE INTO books(event,talk,deck) VALUES($p0,$p1,$p2)",
             b.Event,
             b.Talk,
-            b.Deck
+            deck
         );
         return Rows(
                 "SELECT id FROM books WHERE event=$p0 AND talk=$p1 AND deck=$p2",
                 r => r.GetInt64(0),
                 b.Event,
                 b.Talk,
-                b.Deck
+                deck
             )
             .Single();
     }
 
-    public List<(long Id, string Talk, string Deck)> Annotated(string url) =>
+    public List<(long Id, Book Book)> Annotated(string url) =>
         Rows(
             "SELECT id,talk,deck FROM books WHERE event=$p0 AND EXISTS(SELECT 1 FROM marks WHERE book=books.id)",
-            r => (r.GetInt64(0), r.GetString(1), r.GetString(2)),
+            r => (r.GetInt64(0), ReadBook(url, r.GetString(1), r.GetString(2))),
             url
         );
 
@@ -297,6 +434,8 @@ public sealed partial class Library : IDisposable
     private void Apply(long id, Edit edit, bool forward)
     {
         var target = forward ? edit.After : edit.Before;
+        if (SyncConnection != null)
+            RecordMark(id, edit.Page, (edit.Before ?? edit.After)!.Id, target);
         if (target == null)
             Exec(
                 "DELETE FROM marks WHERE book=$p0 AND page=$p1 AND id=$p2",
@@ -320,6 +459,9 @@ public sealed partial class Library : IDisposable
             return;
         Atomic(() =>
         {
+            if (BookFor(id).IsNotebook)
+                foreach (var page in edits.Where(e => e.After != null).Select(e => e.Page).Distinct())
+                    EnsureNotebookPage(id, page);
             foreach (var edit in edits)
                 Apply(id, edit, true);
             Exec("DELETE FROM edits WHERE book=$p0 AND undone=1", id);
