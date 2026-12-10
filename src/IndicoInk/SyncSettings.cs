@@ -7,26 +7,17 @@ namespace IndicoInk;
 
 public sealed partial class MainWindow
 {
-    private readonly DispatcherTimer syncTimer = new() { Interval = TimeSpan.FromSeconds(3) };
     private CancellationTokenSource? syncAttempt;
     private TextBlock? syncCaption;
     private string? syncError;
     private SyncFile[] discoveredSyncFiles = [];
     private Guid? lastReadSyncFile;
-    private DateTimeOffset nextFolderScan;
     private DateTimeOffset retryFolderAfter;
     private int syncFailures;
     private bool syncClosing;
+    private bool folderLarge;
     private sealed record SyncActivity(DateTimeOffset? Published = null, DateTimeOffset? Checked = null,
         DateTimeOffset? Received = null);
-
-    private void StartFolderSync()
-    {
-        if (syncTimer.IsEnabled)
-            return;
-        syncTimer.Tick += (_, _) => _ = SyncFolder();
-        syncTimer.Start();
-    }
 
     private FrameworkElement SyncSettings()
     {
@@ -38,20 +29,15 @@ public sealed partial class MainWindow
             () => Run(PairFolder)));
         if (connection != null)
         {
-            actions.Children.Add(Btn(connection.Paused ? "Resume sync" : "Pause sync", () =>
+            actions.Children.Add(Btn(connection.Paused ? "Resume sync" : "Pause sync", () => Run(_ =>
             {
                 Db.Setting("folderSync", connection with { Paused = !connection.Paused });
-                if (!connection.Paused)
-                    syncAttempt?.Cancel();
-                retryFolderAfter = nextFolderScan = default;
+                ConfigureFolderSync();
                 Show("Settings");
-            }));
+                return Task.CompletedTask;
+            })));
             if (!connection.Paused)
-                actions.Children.Add(Btn("Check now", () =>
-                {
-                    retryFolderAfter = nextFolderScan = default;
-                    _ = SyncFolder();
-                }));
+                actions.Children.Add(Btn("Check now", CheckFolderNow));
         }
         UpdateSyncCaption();
         return Surface(Column(Label("Folder sync", 20),
@@ -72,68 +58,79 @@ public sealed partial class MainWindow
         var result = await ExchangeFolder(new(folder.Path, current?.Workspace), ct);
         if (result.Error != null)
             throw new IOException(result.Error);
-        foreach (var book in Db.LegacyCachedBooks())
+        var path = folder.Path;
+        await OnSyncDatabase(db =>
         {
-            var path = Db.CachePath(book);
-            if (File.Exists(path))
-                Db.BindCachedBook(book, path, await Library.PdfHash(path, ct), adoptLegacy: true);
-        }
-        ct.ThrowIfCancellationRequested();
-        Db.ConnectSync(new(folder.Path, result.Workspace));
-        syncAttempt?.Cancel();
+            foreach (var book in db.LegacyCachedBooks())
+            {
+                ct.ThrowIfCancellationRequested();
+                var cached = db.CachePath(book);
+                if (File.Exists(cached))
+                    db.BindCachedBook(book, cached, Library.PdfHash(cached, ct).GetAwaiter().GetResult(),
+                        adoptLegacy: true);
+            }
+            ct.ThrowIfCancellationRequested();
+            db.ConnectSync(new(path, result.Workspace));
+            return true;
+        }, ct);
         syncError = null;
-        discoveredSyncFiles = [];
-        lastReadSyncFile = null;
-        retryFolderAfter = nextFolderScan = default;
+        ConfigureFolderSync();
         Show("Settings");
     }
 
     private static Task<FolderResult> ExchangeFolder(FolderRequest request, CancellationToken ct) =>
-        FolderSync.Run(Environment.ProcessPath!, request, ct);
+        Task.Run(() => FolderSync.Run(Environment.ProcessPath!, request, ct), ct);
 
     private async Task SyncFolder()
     {
-        var connection = Db.SyncConnection;
-        var now = DateTimeOffset.UtcNow;
-        if (syncClosing || syncAttempt != null || connection == null || connection.Paused || now < retryFolderAfter)
+        if (!SyncEnabled || syncAttempt != null)
             return;
-        var scan = now >= nextFolderScan;
-        var outbox = Db.SyncOutbox(8);
-        var canImport = viewer == null && running == null && refreshing == null;
-        if (!scan && outbox.Count == 0 && (!canImport || (discoveredSyncFiles.Length == 0 && Db.WaitingSync == 0)))
-            return;
+        var connection = syncConnection!;
+        var scan = scanRequested;
+        scanRequested = syncRequested = false;
         using var attempt = new CancellationTokenSource();
         syncAttempt = attempt;
         var ct = attempt.Token;
         var activity = Db.Setting<SyncActivity>("syncActivity") ?? new();
+        var previousActivity = activity;
         string? error = null;
         var changed = 0;
+        var pending = 0;
+        var eventUrl = conference?.Url;
+        Conference? currentConference = null;
         try
         {
             UpdateSyncCaption();
+            var outbox = await OnSyncDatabase(db => db.SyncOutbox(8), ct);
+            foreach (var file in outbox)
+                knownSyncFiles.TryAdd(file.Id, 0);
             if (scan || outbox.Count != 0)
             {
                 var result = await ExchangeFolder(new(connection.Folder, connection.Workspace,
                     Publish: [.. outbox], List: scan), ct);
                 ct.ThrowIfCancellationRequested();
-                foreach (var id in result.Published)
-                    Db.PublishedSync(id);
+                var seen = await OnSyncDatabase(db =>
+                {
+                    foreach (var id in result.Published)
+                        db.PublishedSync(id);
+                    return scan ? db.SeenSyncFiles() : [];
+                }, ct);
                 if (result.Published.Length != 0)
                     activity = activity with { Published = DateTimeOffset.UtcNow };
                 error = result.Error;
                 if (scan && result.Workspace == connection.Workspace)
                 {
-                    var seen = Db.SeenSyncFiles();
-                    discoveredSyncFiles = result.Files.Where(f => !seen.Contains(f.Id))
+                    foreach (var id in seen)
+                        knownSyncFiles.TryAdd(id, 0);
+                    discoveredSyncFiles = result.Files.Concat(discoveredSyncFiles)
+                        .Where(f => !knownSyncFiles.ContainsKey(f.Id)).DistinctBy(f => f.Id)
                         .OrderByDescending(f => f.Conference).ThenBy(f => f.Id).ToArray();
-                    nextFolderScan = DateTimeOffset.UtcNow.AddSeconds(15);
                     if (error == null)
                         activity = activity with { Checked = DateTimeOffset.UtcNow };
-                    if (result.Files.Length >= 8000)
-                        error ??= "The shared folder has more than 8,000 change files. Keep the files for new devices.";
+                    folderLarge = result.Files.Length >= 8000;
                 }
             }
-            if (viewer == null && running == null && refreshing == null)
+            if (CanApplySync)
             {
                 var index = Array.FindIndex(discoveredSyncFiles, f => f.Id == lastReadSyncFile);
                 var read = discoveredSyncFiles.Skip(index + 1).Concat(discoveredSyncFiles.Take(index + 1))
@@ -144,38 +141,67 @@ public sealed partial class MainWindow
                     var batch = await ExchangeFolder(new(connection.Folder, connection.Workspace, Read: read), ct);
                     ct.ThrowIfCancellationRequested();
                     error ??= batch.Error;
-                    if (viewer == null && running == null && refreshing == null)
+                    if (CanApplySync)
                     {
-                        var received = new HashSet<Guid>();
-                        foreach (var file in batch.Files)
+                        var imported = await OnSyncDatabase(db =>
                         {
-                            try
+                            var received = new HashSet<Guid>();
+                            string? failure = null;
+                            var applied = 0;
+                            foreach (var file in batch.Files)
                             {
-                                changed += Db.ImportSync([(file.Id, file.Body!)]);
-                                received.Add(file.Id);
+                                ct.ThrowIfCancellationRequested();
+                                try
+                                {
+                                    applied += db.ImportSync([(file.Id, file.Body!)]);
+                                    received.Add(file.Id);
+                                }
+                                catch (Exception ex) when (ex is InvalidDataException or JsonException)
+                                {
+                                    failure ??= $"A shared change could not be imported. {ex.Message}";
+                                }
                             }
-                            catch (Exception ex) when (ex is InvalidDataException or JsonException)
-                            {
-                                error ??= $"A shared change could not be imported. {ex.Message}";
-                            }
-                        }
-                        if (received.Count != 0)
+                            if (db.WaitingSync != 0)
+                                applied += db.ImportSync([]);
+                            return (Received: received, Error: failure, Applied: applied,
+                                Conference: applied > 0 && eventUrl != null ? db.Get(eventUrl) : null);
+                        }, ct);
+                        changed = imported.Applied;
+                        currentConference = imported.Conference;
+                        error ??= imported.Error;
+                        if (imported.Received.Count != 0)
                         {
                             activity = activity with { Received = DateTimeOffset.UtcNow };
-                            discoveredSyncFiles = discoveredSyncFiles.Where(f => !received.Contains(f.Id)).ToArray();
+                            foreach (var id in imported.Received)
+                                knownSyncFiles.TryAdd(id, 0);
+                            discoveredSyncFiles = discoveredSyncFiles
+                                .Where(f => !imported.Received.Contains(f.Id)).ToArray();
                         }
                     }
                 }
-                if (viewer == null && running == null && refreshing == null && Db.WaitingSync != 0)
-                    changed += Db.ImportSync([]);
+                else if (waitingToApply || scan)
+                {
+                    var imported = await OnSyncDatabase(db =>
+                    {
+                        var applied = db.WaitingSync == 0 ? 0 : db.ImportSync([]);
+                        return (Applied: applied, Conference: applied > 0 && eventUrl != null ? db.Get(eventUrl) : null);
+                    }, ct);
+                    changed = imported.Applied;
+                    currentConference = imported.Conference;
+                }
             }
-            syncFailures = 0;
+            var applyDeferred = !CanApplySync;
+            (pending, waitingToApply) = await OnSyncDatabase(db =>
+            {
+                if (activity != previousActivity)
+                    db.Setting("syncActivity", activity);
+                return (db.PendingSync, (applyDeferred || changed > 0) && db.WaitingSync != 0);
+            }, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex)
         {
             error = ex.Message;
-            retryFolderAfter = DateTimeOffset.UtcNow.AddSeconds(Math.Min(120, 5 * (1 << Math.Min(++syncFailures, 5))));
         }
         finally
         {
@@ -183,16 +209,29 @@ public sealed partial class MainWindow
             if (!syncClosing && !ct.IsCancellationRequested)
             {
                 syncError = error;
-                Db.Setting("syncActivity", activity);
+                if (error != null)
+                {
+                    retryFolderAfter = DateTimeOffset.UtcNow.AddSeconds(Math.Min(120, 5 * (1 << Math.Min(++syncFailures, 5))));
+                    scanRequested = true;
+                }
+                else
+                {
+                    retryFolderAfter = default;
+                    syncFailures = 0;
+                }
                 UpdateSyncCaption();
                 if (changed > 0)
                 {
-                    if (conference != null)
-                        conference = Db.Get(conference.Url);
+                    if (currentConference != null && conference?.Url == eventUrl)
+                        conference = currentConference;
                     if (section == "Library")
-                        body.Content = LibraryPage();
+                        RefreshLibraryCards();
                 }
             }
+            if (syncRequested || scanRequested || pending > 0)
+                ScheduleFolderSync();
+            else
+                ScheduleDeferredImport();
         }
     }
 
@@ -218,6 +257,8 @@ public sealed partial class MainWindow
                 text.Add("Some shared edits are waiting for their conference agenda.");
             if (syncError != null)
                 text.Add(syncError);
+            if (folderLarge)
+                text.Add("The shared folder exceeds 8,000 change files. Keep the files for new devices.");
             if (times.Published is { } published)
                 text.Add($"Published to this folder {published.ToLocalTime():g}. Delivery to other devices is unconfirmed.");
             if (times.Checked is { } checkedAt)

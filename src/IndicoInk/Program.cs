@@ -11,6 +11,8 @@ internal static class Program
     {
         if (args is ["--folder-sync-worker"])
             return FolderSync.RunWorker();
+        if (args is ["--folder-sync-watch"])
+            return FolderWatch.RunWorker().GetAwaiter().GetResult();
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(_ =>
         {

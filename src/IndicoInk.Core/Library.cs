@@ -10,7 +10,7 @@ public sealed partial class Library : IDisposable
     private readonly SqliteConnection db;
     public string Folder { get; }
 
-    public Library(string folder)
+    public Library(string folder, bool initialize = true)
     {
         Folder = Path.GetFullPath(folder);
         Directory.CreateDirectory(Folder);
@@ -22,6 +22,11 @@ public sealed partial class Library : IDisposable
             }.ToString()
         );
         db.Open();
+        if (!initialize)
+        {
+            Exec("PRAGMA foreign_keys=ON");
+            return;
+        }
         Exec(
             """
             PRAGMA foreign_keys=ON;
@@ -79,10 +84,16 @@ public sealed partial class Library : IDisposable
         return rows;
     }
 
+    private int transactionDepth;
+    private bool notifySync;
+    public event Action? SyncEditsQueued;
+
     private void Atomic(Action action)
     {
         var savepoint = "atomic_" + Guid.NewGuid().ToString("N");
         Exec("SAVEPOINT " + savepoint);
+        var previousNotice = notifySync;
+        transactionDepth++;
         try
         {
             action();
@@ -90,9 +101,19 @@ public sealed partial class Library : IDisposable
         }
         catch
         {
+            notifySync = previousNotice;
             Exec("ROLLBACK TO " + savepoint);
             Exec("RELEASE " + savepoint);
             throw;
+        }
+        finally
+        {
+            transactionDepth--;
+        }
+        if (transactionDepth == 0 && notifySync)
+        {
+            notifySync = false;
+            SyncEditsQueued?.Invoke();
         }
     }
 
@@ -108,6 +129,25 @@ public sealed partial class Library : IDisposable
             """,
             r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt64(3))
         );
+
+    public List<ConferenceSummary> Summaries(CancellationToken ct)
+    {
+        var totals = Rows(
+            """
+            SELECT b.event,count(*) FROM books b
+            JOIN (SELECT DISTINCT book,page FROM marks) p ON p.book=b.id GROUP BY b.event
+            """,
+            r => (Event: r.GetString(0), Pages: r.GetInt32(1))).ToDictionary(v => v.Event, v => v.Pages);
+        var hiddenAction = SyncConnection != null;
+        return Events().Select(item =>
+        {
+            ct.ThrowIfCancellationRequested();
+            var directory = Path.Combine(Folder, "decks", Links.Hash(item.Url));
+            var cached = Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.pdf").Count() : 0;
+            return new ConferenceSummary(item.Url, item.Title, item.Dates, item.Opened,
+                totals.GetValueOrDefault(item.Url), cached, hiddenAction);
+        }).ToList();
+    }
 
     public Conference? Get(string url) =>
         Rows("SELECT data FROM events WHERE url=$p0", r => Parse<Conference>(r.GetString(0)), url)

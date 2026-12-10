@@ -3,6 +3,9 @@ using System.Text;
 
 namespace IndicoInk.Core;
 
+public sealed record ConferenceSummary(string Url, string Title, string Dates, long Opened,
+    int Annotated, int Cached, bool HideLocally);
+
 public sealed record Conference(
     string Url,
     string Title,

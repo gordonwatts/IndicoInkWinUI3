@@ -91,38 +91,46 @@ public sealed partial class Library
     {
         if (PendingSync == 0)
             return [];
-        Atomic(() =>
+        var records = Rows(
+            "SELECT body FROM sync_log WHERE pending=1 AND batch IS NULL ORDER BY rowid LIMIT 64",
+            r => Parse<SyncRecord>(r.GetString(0)));
+        var batches = new List<(SyncBatch Batch, string Body, bool Catalog)>();
+        foreach (var group in records.GroupBy(r => r.Key.Kind == "conference"))
         {
-            var records = Rows(
-                "SELECT body FROM sync_log WHERE pending=1 AND batch IS NULL ORDER BY rowid LIMIT 64",
-                r => Parse<SyncRecord>(r.GetString(0)));
-            foreach (var group in records.GroupBy(r => r.Key.Kind == "conference"))
+            var pending = new List<SyncRecord>();
+            int bytes = 128;
+            void SaveBatch()
             {
-                var pending = new List<SyncRecord>();
-                int bytes = 128;
-                void SaveBatch()
-                {
-                    if (pending.Count == 0)
-                        return;
-                    var batch = new SyncBatch(Guid.NewGuid(), [.. pending]);
-                    var id = batch.Id.ToString("D");
-                    Exec("INSERT INTO sync_batches VALUES($p0,$p1,$p2,1)", id, Json(batch), group.Key ? 1 : 0);
-                    foreach (var record in pending)
-                        Exec("UPDATE sync_log SET batch=$p1 WHERE id=$p0", record.Id.ToString("D"), id);
-                    pending.Clear();
-                    bytes = 128;
-                }
-                foreach (var record in group)
-                {
-                    int size = Encoding.UTF8.GetByteCount(Json(record)) + 1;
-                    if (size + bytes > SyncRecord.MaxBytes)
-                        SaveBatch();
-                    pending.Add(record);
-                    bytes += size;
-                }
-                SaveBatch();
+                if (pending.Count == 0)
+                    return;
+                var batch = new SyncBatch(Guid.NewGuid(), [.. pending]);
+                batches.Add((batch, Json(batch), group.Key));
+                pending.Clear();
+                bytes = 128;
             }
-        });
+            foreach (var record in group)
+            {
+                int size = Encoding.UTF8.GetByteCount(Json(record)) + 1;
+                if (size + bytes > SyncRecord.MaxBytes)
+                    SaveBatch();
+                pending.Add(record);
+                bytes += size;
+            }
+            SaveBatch();
+        }
+        // Encoding large records can take longer than writing the batch. Only
+        // hold the SQLite writer lock while persisting the prepared records.
+        if (batches.Count > 0)
+            Atomic(() =>
+            {
+                foreach (var (batch, body, catalog) in batches)
+                {
+                    var id = batch.Id.ToString("D");
+                    Exec("INSERT INTO sync_batches VALUES($p0,$p1,$p2,1)", id, body, catalog ? 1 : 0);
+                    foreach (var record in batch.Records)
+                        Exec("UPDATE sync_log SET batch=$p1 WHERE id=$p0", record.Id.ToString("D"), id);
+                }
+            });
         return Rows(
             "SELECT id,body,catalog FROM sync_batches WHERE pending=1 ORDER BY rowid LIMIT $p0",
             r => new SyncFile(Guid.Parse(r.GetString(0)), r.GetBoolean(2), r.GetString(1)), limit);
@@ -151,6 +159,7 @@ public sealed partial class Library
         var record = new SyncRecord(SyncConnection!.Workspace, Guid.NewGuid(), key,
             parents ?? Heads(entity).Select(h => h.Id).ToArray(), value, branch);
         AppendSync(record, Json(record), true);
+        notifySync = true;
         return record;
     }
 

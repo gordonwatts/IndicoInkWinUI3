@@ -49,6 +49,8 @@ Slide annotations and notebook references use the SHA-256 hash of the exact PDF.
 
 The status distinguishes saving locally, publishing to the local folder, and receiving changes from the folder. OneDrive or Dropbox manages delivery between computers. Change files are retained so a newly paired computer can rebuild the shared library. The app reports growing or unavailable folders in Settings.
 
+Sync waits for a local edit or a new file notification between checks. The app checks the folder at launch, after waking, after a watcher failure, and every five minutes to recover missed notifications. The worker handles folder access and incoming changes are merged into SQLite in the background. Startup loads Library summaries from local storage and builds cards as they come into view.
+
 ## Portable builds and Windows releases
 
 ```powershell

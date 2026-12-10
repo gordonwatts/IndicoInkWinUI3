@@ -110,13 +110,14 @@ public sealed partial class MainWindow
                 return;
             }
             Button? reveal = null;
-            void ToggleBookmark(Talk t)
+            void ToggleBookmark(Talk t) => Run(_ =>
             {
                 bool add = !bookmarks.Contains(t.Id);
                 Db.Bookmark(ev.Url, t.Id, add);
                 if (add) bookmarks.Add(t.Id); else bookmarks.Remove(t.Id);
                 Populate();
-            }
+                return Task.CompletedTask;
+            });
             void Reveal(Talk t)
             {
                 day = t.Day;
@@ -506,11 +507,12 @@ public sealed partial class MainWindow
                 ),
                 16
             ),
-            Tools(Btn(marked ? "★ Remove bookmark" : "☆ Bookmark", () =>
+            Tools(Btn(marked ? "★ Remove bookmark" : "☆ Bookmark", () => Run(_ =>
                 {
                     Db.Bookmark(ev.Url, t.Id, !marked);
                     Details(t);
-                }), Btn("Open notebook", () => Run(ct => OpenWorkspace(t, null, ct))), Btn("Export talk", () => Run(ct => Export(t, ct))), Btn("Contribution URL", () => Run(_ => Launch(t.Url))), Btn("Copy URL", () => Copy(t.Url)))
+                    return Task.CompletedTask;
+                })), Btn("Open notebook", () => Run(ct => OpenWorkspace(t, null, ct))), Btn("Export talk", () => Run(ct => Export(t, ct))), Btn("Contribution URL", () => Run(_ => Launch(t.Url))), Btn("Copy URL", () => Copy(t.Url)))
         );
         if (t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/"))
             panel.Children.Add(Btn("Open linked agenda", () => OpenLinkedAgenda(t)));
@@ -534,7 +536,12 @@ public sealed partial class MainWindow
             if (m.IsSlide)
                 actions.Children.Add(Btn("Open slides", () => Run(ct => OpenWorkspace(t, m, ct))));
             if (m.IsSlide && m.Url != selected)
-                actions.Children.Add(Btn("Set as default", () => { Db.Select(b); Details(t); }));
+                actions.Children.Add(Btn("Set as default", () => Run(_ =>
+                {
+                    Db.Select(b);
+                    Details(t);
+                    return Task.CompletedTask;
+                })));
             if (m.IsSlide && File.Exists(Db.CachePath(b)))
                 actions.Children.Add(
                     Btn("Check for updated slides", () => Run(ct => CheckVersion(b, m, ct)))
@@ -748,6 +755,7 @@ public sealed partial class MainWindow
                         },
                         ct
                     );
+                    ScheduleFolderSync();
                     Show("Library");
                     Report(
                         $"Imported {result.Events} conferences, {result.Marks} annotations and {result.Files} cached decks."

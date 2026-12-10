@@ -76,9 +76,9 @@ public sealed partial class MainWindow : Window
 
     private sealed record Placement(int X, int Y, int Width, int Height, bool Maximized);
 
-    public MainWindow(string folder, string? url)
+    public MainWindow(Library library, string? url)
     {
-        Db = new(folder);
+        Db = library;
         Prefs = Db.Setting<Preferences>("preferences") ?? new();
         Decks = new(Db, Net);
         Title = "IndicoInk";
@@ -219,14 +219,24 @@ public sealed partial class MainWindow : Window
             if (last != null && p.State == OverlappedPresenterState.Maximized)
                 last = last with { Maximized = true };
         };
+        AppWindow.Closing += async (_, args) =>
+        {
+            if (syncDatabaseWork is not { IsCompleted: false })
+                return;
+            args.Cancel = true;
+            StopFolderSync();
+            await WaitForSyncDatabase(default);
+            Close();
+        };
         Closed += (_, _) =>
         {
-            syncClosing = true;
-            syncTimer.Stop();
-            syncAttempt?.Cancel();
+            StopFolderSync();
+            libraryLoad?.Cancel();
             running?.Cancel();
             refreshing?.Cancel();
             viewer?.Dispose();
+            if (preferencesPending)
+                Db.Setting("preferences", Prefs);
             if (last != null)
                 Db.Setting("window", last);
         };
@@ -297,11 +307,18 @@ public sealed partial class MainWindow : Window
     }
 
     internal event Action? PreferencesChanged;
+    private bool preferencesPending;
 
-    internal void SavePrefs()
+    internal async void SavePrefs()
     {
-        Db.Setting("preferences", Prefs);
+        preferencesPending = true;
         PreferencesChanged?.Invoke();
+        await WaitForSyncDatabase(default);
+        if (!syncClosing && preferencesPending)
+        {
+            Db.Setting("preferences", Prefs);
+            preferencesPending = false;
+        }
     }
 
     internal static TextBlock Label(string s, double size = 14) =>
@@ -404,7 +421,11 @@ public sealed partial class MainWindow : Window
         try
         {
             Report(description);
-            await IndicateWait(() => action(cts.Token), description, cts);
+            await IndicateWait(async () =>
+            {
+                await WaitForSyncDatabase(cts.Token);
+                await action(cts.Token);
+            }, description, cts);
             if (status.Text == description) Report("");
         }
         catch (OperationCanceledException)
@@ -425,6 +446,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             running = null;
+            ScheduleDeferredImport();
             cancel.Visibility = refreshing == null ? Visibility.Collapsed : Visibility.Visible;
             Report(status.Text);
         }
@@ -482,6 +504,8 @@ public sealed partial class MainWindow : Window
             name = "Library";
         viewer?.Dispose();
         viewer = null;
+        ScheduleDeferredImport();
+        libraryLoad?.Cancel();
         navigationVersion++;
         if (reader.Children.Count > 1) reader.Children.RemoveAt(0);
         reader.Visibility = Visibility.Collapsed;
@@ -499,6 +523,8 @@ public sealed partial class MainWindow : Window
         changing = false;
         if (nav.DisplayMode != NavigationViewDisplayMode.Expanded)
             nav.IsPaneOpen = false;
+        if (name != "Settings")
+            syncCaption = null;
         body.Content = name switch
         {
             "Library" => LibraryPage(),
@@ -532,81 +558,88 @@ public sealed partial class MainWindow : Window
         Grid.SetColumn(open, 1);
         address.Children.Add(open);
         var intro = Column(address, Label("Recently opened", 18));
-        var list = Column();
-        foreach (var item in Db.Events())
+        libraryCards = new ItemsRepeater
         {
-            var annotated = Db.Counts(item.Url).Values.Sum();
-            var folder = Path.Combine(Db.Folder, "decks", Links.Hash(item.Url));
-            var cached = Directory.Exists(folder)
-                ? Directory.EnumerateFiles(folder, "*.pdf").Count()
-                : 0;
-            var heading = Label(item.Title, 17);
-            var actions = More("Actions for " + item.Title,
-                Command("Open event in browser", () => Run(_ => Launch(item.Url))),
-                Command("Copy URL", () => Copy(item.Url)),
-                Command(Db.SyncConnection == null ? "Delete event" : "Hide on this device", () =>
-                        Run(async ct =>
-                        {
-                            if (
-                                !await Dialog(
-                                    (Db.SyncConnection == null ? "Delete " : "Hide ") + item.Title + "?",
-                                    Db.SyncConnection == null
-                                        ? "This removes its local notes, bookmarks and cached slides."
-                                        : "The conference can be shown again by opening its URL.",
-                                    Db.SyncConnection == null ? "Delete" : "Hide"
-                                )
+            ItemTemplate = new ConferenceCardFactory(BuildLibraryCard),
+            Layout = new StackLayout { Spacing = 8 },
+        };
+        libraryMessage = Label("Loading conferences…");
+        var cards = new Grid();
+        cards.Children.Add(Scroll(libraryCards));
+        cards.Children.Add(libraryMessage);
+        RefreshLibraryCards();
+        return Sections(intro, cards);
+    }
+
+    private FrameworkElement BuildLibraryCard(ConferenceSummary item)
+    {
+        var annotated = item.Annotated;
+        var cached = item.Cached;
+        var heading = Label(item.Title, 17);
+        var actions = More("Actions for " + item.Title,
+            Command("Open event in browser", () => Run(_ => Launch(item.Url))),
+            Command("Copy URL", () => Copy(item.Url)),
+            Command(item.HideLocally ? "Hide on this device" : "Delete event", () =>
+                    Run(async ct =>
+                    {
+                        if (
+                            !await Dialog(
+                                (item.HideLocally ? "Hide " : "Delete ") + item.Title + "?",
+                                item.HideLocally
+                                    ? "The conference can be shown again by opening its URL."
+                                    : "This removes its local notes, bookmarks and cached slides.",
+                                item.HideLocally ? "Hide" : "Delete"
                             )
-                                return;
-                            Db.Delete(item.Url);
-                            foreach (var key in agendaOffsets.Keys.Where(k => k.Event == item.Url).ToList())
-                                agendaOffsets.Remove(key);
-                            if (conference?.Url == item.Url)
-                            {
-                                conference = null;
-                                talk = null;
-                            }
-                            Show("Library");
-                        })
-                ));
-            var stamp = DateTimeOffset.FromUnixTimeMilliseconds(item.Opened).ToLocalTime().ToString("g");
-            var panel = Column(heading,
-                Caption(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, "Opened " + stamp }
-                    .Where(v => v.Length > 0))),
-                Caption($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {cached} cached {(cached == 1 ? "deck" : "decks")}"));
-            panel.Spacing = 4;
-            panel.Margin = new Thickness(0, 0, 44, 0);
-            var opening = new ProgressBar { Visibility = Visibility.Collapsed };
-            panel.Children.Add(opening);
-            var tile = Named(Btn(item.Title, () => Run(async ct =>
+                        )
+                            return;
+                        Db.Delete(item.Url);
+                        foreach (var key in agendaOffsets.Keys.Where(k => k.Event == item.Url).ToList())
+                            agendaOffsets.Remove(key);
+                        if (conference?.Url == item.Url)
+                        {
+                            conference = null;
+                            talk = null;
+                        }
+                        Show("Library");
+                    })
+            ));
+        var stamp = DateTimeOffset.FromUnixTimeMilliseconds(item.Opened).ToLocalTime().ToString("g");
+        var panel = Column(heading,
+            Caption(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, "Opened " + stamp }
+                .Where(v => v.Length > 0))),
+            Caption($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {cached} cached {(cached == 1 ? "deck" : "decks")}"));
+        panel.Spacing = 4;
+        panel.Margin = new Thickness(0, 0, 44, 0);
+        var opening = new ProgressBar { Visibility = Visibility.Collapsed };
+        panel.Children.Add(opening);
+        var tile = Named(Btn(item.Title, () => Run(async ct =>
+        {
+            opening.IsIndeterminate = true;
+            opening.Visibility = Visibility.Visible;
+            try
             {
-                opening.IsIndeterminate = true;
-                opening.Visibility = Visibility.Visible;
-                try
-                {
-                    // Give the pressed card a frame before constructing a large cached timetable.
-                    await Task.Delay(20, ct);
-                    await LoadAddress(item.Url, false, ct);
-                }
-                finally
-                {
-                    opening.Visibility = Visibility.Collapsed;
-                    opening.IsIndeterminate = false;
-                }
-            }, "Opening " + item.Title + "…")), "Open agenda for " + item.Title);
-            tile.Style = UiStyle("SubtleButtonStyle");
-            tile.Content = panel;
-            tile.HorizontalAlignment = HorizontalAlignment.Stretch;
-            tile.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-            tile.Padding = new Thickness(12);
-            var card = new Grid();
-            card.Children.Add(tile);
-            actions.HorizontalAlignment = HorizontalAlignment.Right;
-            actions.VerticalAlignment = VerticalAlignment.Center;
-            actions.Margin = new Thickness(6);
-            card.Children.Add(actions);
-            list.Children.Add(Surface(card, 0));
-        }
-        return Sections(intro, list.Children.Count == 0 ? Label("Open a conference above to see it here.") : Scroll(list));
+                // Give the pressed card a frame before constructing a large cached timetable.
+                await Task.Delay(20, ct);
+                await LoadAddress(item.Url, false, ct);
+            }
+            finally
+            {
+                opening.Visibility = Visibility.Collapsed;
+                opening.IsIndeterminate = false;
+            }
+        }, "Opening " + item.Title + "…")), "Open agenda for " + item.Title);
+        tile.Style = UiStyle("SubtleButtonStyle");
+        tile.Content = panel;
+        tile.HorizontalAlignment = HorizontalAlignment.Stretch;
+        tile.HorizontalContentAlignment = HorizontalAlignment.Stretch;
+        tile.Padding = new Thickness(12);
+        var card = new Grid();
+        card.Children.Add(tile);
+        actions.HorizontalAlignment = HorizontalAlignment.Right;
+        actions.VerticalAlignment = VerticalAlignment.Center;
+        actions.Margin = new Thickness(6);
+        card.Children.Add(actions);
+        return Surface(card, 0);
     }
 
     public void OpenAddress(string value) => Run(ct => LoadAddress(value, false, ct), "Opening conference…");
@@ -620,7 +653,11 @@ public sealed partial class MainWindow : Window
         cancel.Visibility = Visibility.Visible;
         try
         {
-            await IndicateWait(() => LoadAddress(url, true, cts.Token), "Refreshing agenda…", cts);
+            await IndicateWait(async () =>
+            {
+                await WaitForSyncDatabase(cts.Token);
+                await LoadAddress(url, true, cts.Token);
+            }, "Refreshing agenda…", cts);
         }
         catch (OperationCanceledException)
         {
@@ -633,6 +670,7 @@ public sealed partial class MainWindow : Window
         finally
         {
             refreshing = null;
+            ScheduleDeferredImport();
             if (running == null)
                 cancel.Visibility = Visibility.Collapsed;
             Report(status.Text);
@@ -644,7 +682,8 @@ public sealed partial class MainWindow : Window
         var url = Links.Web(value.Trim())
             ?? throw new InvalidDataException("Enter an HTTPS conference URL.");
         var eventUrl = Links.Event(url.AbsoluteUri);
-        var saved = Db.Get(eventUrl?.AbsoluteUri ?? url.AbsoluteUri) ?? Db.Get(url.AbsoluteUri);
+        var saved = await OnSyncDatabase(db =>
+            db.Get(eventUrl?.AbsoluteUri ?? url.AbsoluteUri) ?? db.Get(url.AbsoluteUri), ct);
         var next = saved;
         if (saved == null || refresh)
         {
@@ -693,9 +732,11 @@ public sealed partial class MainWindow : Window
                     }
                 }
             }
-            if (refresh && saved != null && Db.Get(saved.Url) == null)
+            next = await OnSyncDatabase(db =>
+                refresh && saved != null && db.Get(saved.Url) == null ? null : db.Save(next!), ct);
+            if (next == null)
                 return;
-            next = Db.Save(next!);
+            ScheduleFolderSync();
             if (refresh && (conference?.Url != next.Url || section != "Agenda" || viewer != null))
             {
                 if (conference?.Url == next.Url)

@@ -41,6 +41,34 @@ internal static class SyncChecks
             }
             check(second.Marks(second.Open(notebook), 1).Single().Text == "From the other profile",
                 "two running WinUI instances exchange an editable notebook through the app worker");
+
+            // Let startup reconciliation complete before checking for extra scans.
+            await Task.Delay(1500, ct);
+            var checkedBefore = second.Setting<System.Text.Json.JsonElement>("syncActivity").GetProperty("Checked").GetString();
+            var outside = Path.Combine(root, "outside");
+            using var publisher = new Library(outside);
+            publisher.Save(conference);
+            publisher.Change(publisher.Open(notebook), [new(1, null,
+                new(Mark.NewId(), "#111111", 2, [new(.2f, .4f)], "Arrived while idle"))]);
+            publisher.ConnectSync(new(exchange, result.Workspace));
+            var clock = Stopwatch.StartNew();
+            var published = await FolderSync.Run(executable, new(exchange, result.Workspace,
+                Publish: [.. publisher.SyncOutbox(8)]), ct);
+            if (published.Published.Length == 0)
+                throw new IOException(published.Error ?? "The outside profile did not publish.");
+            while (!second.Marks(second.Open(notebook), 1).Any(mark => mark.Text == "Arrived while idle")
+                && !second.Marks(second.Open(notebook), 2).Any(mark => mark.Text == "Arrived while idle"))
+            {
+                if (clock.Elapsed >= TimeSpan.FromSeconds(8))
+                    throw new TimeoutException("A new file did not trigger an import before the old scan interval.");
+                await Task.Delay(100, ct);
+            }
+            check(true, $"incoming files wake the idle watcher in {clock.Elapsed.TotalMilliseconds:F0} ms");
+            // The activity record changes on full scans, including empty ones.
+            await Task.Delay(TimeSpan.FromSeconds(17), ct);
+            var checkedAfter = second.Setting<System.Text.Json.JsonElement>("syncActivity").GetProperty("Checked").GetString();
+            check(checkedBefore != null && checkedBefore == checkedAfter,
+                "watcher delivery uses targeted reads and the app stays idle across the old scan interval");
         }
         finally
         {
