@@ -170,6 +170,12 @@ public sealed partial class MainWindow : Window
             else nav.MenuItems.Add(item);
         }
         root.Style = UiStyle("PageSurface");
+        // Minimal mode overlays the pane toggle on the content. Compact and
+        // expanded modes already reserve space for it in the navigation rail.
+        void PositionTitle() => title.Margin = nav.DisplayMode == NavigationViewDisplayMode.Minimal
+            ? new Thickness(48, 0, 0, 0) : new Thickness(0);
+        nav.DisplayModeChanged += (_, _) => PositionTitle();
+        nav.Loaded += (_, _) => PositionTitle();
         nav.Content = root;
         Content = shell;
         nav.ItemInvoked += (_, e) =>
