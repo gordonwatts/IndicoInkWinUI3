@@ -160,6 +160,33 @@ public sealed partial class Library : IDisposable
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
         );
 
+    // Keep related reads on one WAL snapshot. Release it before PDF rendering or I/O.
+    public T ReadSnapshot<T>(Func<T> read)
+    {
+        T result = default!;
+        Atomic(() => { result = read(); });
+        return result;
+    }
+
+    // Reserve the writer only for the check and insert, never during the download.
+    public bool TryAdd(Conference conference)
+    {
+        Exec("BEGIN IMMEDIATE");
+        try
+        {
+            var missing = Get(conference.Url) == null;
+            if (missing)
+                Save(conference);
+            Exec("COMMIT");
+            return missing;
+        }
+        catch
+        {
+            Exec("ROLLBACK");
+            throw;
+        }
+    }
+
     public Conference Save(Conference incoming)
     {
         var old = Get(incoming.Url);

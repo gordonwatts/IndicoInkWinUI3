@@ -1,0 +1,12 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/IndicoInk.Mcp/IndicoInk.Mcp.csproj" />
+    <Content Include="../Fixtures/multi-page.pdf" CopyToOutputDirectory="PreserveNewest" Link="multi-page.pdf" />
+  </ItemGroup>
+</Project>
