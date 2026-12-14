@@ -87,18 +87,72 @@ public sealed partial class Library
 
     public int PendingSync => Rows("SELECT count(*) FROM sync_log WHERE pending=1", r => r.GetInt32(0)).Single();
     public int WaitingSync => Rows("SELECT count(*) FROM sync_dirty", r => r.GetInt32(0)).Single();
+
+    // State 2 keeps unsupported edits in the local history without scheduling
+    // retries. Only current heads need attention. Use the displayed notebook
+    // page even when a subsequent import has moved it.
+    public List<string> LocalOnlyChanges() => Rows(
+        """
+        SELECT h.entity,m.page FROM sync_log l JOIN sync_heads h ON h.id=l.id
+        LEFT JOIN sync_marks m ON m.entity=h.entity AND m.id=json_extract(l.body,'$.Branch')
+        WHERE l.pending=2
+        """,
+        r =>
+        {
+            var key = Parse<SyncKey>(r.GetString(0));
+            var talk = key.Talk == "" ? "" : $", talk {key.Talk}";
+            var page = key.Deck == Book.Notebook
+                ? $", notebook page {(r.IsDBNull(1) ? key.Position : r.GetInt32(1))}"
+                : key.Slide > 0 ? $", slide {key.Slide}" : "";
+            return $"{key.Kind} at {key.Event}{talk}{page}";
+        });
+
     public List<SyncFile> SyncOutbox(int limit)
     {
         if (PendingSync == 0)
             return [];
+        var workspace = SyncConnection!.Workspace;
         var records = Rows(
             "SELECT body FROM sync_log WHERE pending=1 AND batch IS NULL ORDER BY rowid LIMIT 64",
             r => Parse<SyncRecord>(r.GetString(0)));
+        // Records arrive in journal order. Bypass each local-only parent so
+        // that a correction also replaces the last version seen by a peer.
+        var blocked = new Dictionary<Guid, Guid[]>();
+        Guid[] PublishedAncestors(Guid parent) =>
+            blocked.TryGetValue(parent, out var ids) ? ids : Rows(
+                "SELECT body FROM sync_log WHERE id=$p0 AND pending=2",
+                r => Parse<SyncRecord>(r.GetString(0)).Parents, parent.ToString("D")).SingleOrDefault() ?? [parent];
+
+        const int envelope = 128;
+        var ready = new List<(SyncRecord Record, int Size)>();
+        var updates = new List<(Guid Id, string Body, int State)>();
+        foreach (var original in records)
+        {
+            var parents = original.Parents.SelectMany(PublishedAncestors).Distinct().ToArray();
+            var record = original with { Parents = parents };
+            var body = Json(record);
+            var size = Encoding.UTF8.GetByteCount(body) + 1;
+            try
+            {
+                record.Validate(workspace, record.Id);
+                if (size + envelope > SyncRecord.MaxBytes)
+                    throw new InvalidDataException("Record cannot fit in a sync file.");
+            }
+            catch (Exception ex) when (ex is InvalidDataException or JsonException)
+            {
+                blocked.Add(record.Id, parents);
+                updates.Add((record.Id, body, 2));
+                continue;
+            }
+            if (!parents.SequenceEqual(original.Parents))
+                updates.Add((record.Id, body, 1));
+            ready.Add((record, size));
+        }
         var batches = new List<(SyncBatch Batch, string Body, bool Catalog)>();
-        foreach (var group in records.GroupBy(r => r.Key.Kind == "conference"))
+        foreach (var group in ready.GroupBy(r => r.Record.Key.Kind == "conference"))
         {
             var pending = new List<SyncRecord>();
-            int bytes = 128;
+            int bytes = envelope;
             void SaveBatch()
             {
                 if (pending.Count == 0)
@@ -106,11 +160,10 @@ public sealed partial class Library
                 var batch = new SyncBatch(Guid.NewGuid(), [.. pending]);
                 batches.Add((batch, Json(batch), group.Key));
                 pending.Clear();
-                bytes = 128;
+                bytes = envelope;
             }
-            foreach (var record in group)
+            foreach (var (record, size) in group)
             {
-                int size = Encoding.UTF8.GetByteCount(Json(record)) + 1;
                 if (size + bytes > SyncRecord.MaxBytes)
                     SaveBatch();
                 pending.Add(record);
@@ -120,9 +173,12 @@ public sealed partial class Library
         }
         // Encoding large records can take longer than writing the batch. Only
         // hold the SQLite writer lock while persisting the prepared records.
-        if (batches.Count > 0)
+        if (batches.Count > 0 || updates.Count > 0)
             Atomic(() =>
             {
+                foreach (var update in updates)
+                    Exec("UPDATE sync_log SET body=$p1,pending=$p2 WHERE id=$p0",
+                        update.Id.ToString("D"), update.Body, update.State);
                 foreach (var (batch, body, catalog) in batches)
                 {
                     var id = batch.Id.ToString("D");

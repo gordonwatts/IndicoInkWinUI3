@@ -3,6 +3,95 @@ using IndicoInk.Core;
 
 internal static class SyncChecks
 {
+    private static void CheckSparseAndOversizedNotes(string root, Conference conference, Book deck,
+        SyncConnection connection, Action<bool, string> check)
+    {
+        var left = Path.Combine(root, "sparse-left");
+        var right = Path.Combine(root, "sparse-right");
+        var book = deck with { Deck = Book.Notebook };
+        var first = new SlideReference(deck.Deck, new string('a', 64), 1);
+        var second = first with { Slide = 2 };
+        static Mark Note(string text) => new(Mark.NewId(), "#111111", 2, [new(.2f, .2f)], text);
+        static (Guid Id, string Body)[] Deliver(Library from, Library to)
+        {
+            var files = from.SyncOutbox(8).Select(file => (file.Id, file.Body!)).ToArray();
+            foreach (var file in files)
+                from.PublishedSync(file.Id);
+            to.ImportSync(files);
+            while (to.ImportSync([]) > 0) { }
+            return files;
+        }
+        void CheckOrder(Library db)
+        {
+            var id = db.Open(book);
+            check(db.Pages(id).SequenceEqual(new[] { 1, 2 })
+                && db.Marks(id, 1).Single().Text == "A" && db.SlideLink(id, 1) == first
+                && db.Marks(id, 2).Single().Text == "B" && db.SlideLink(id, 2) == second,
+                "a sparse notebook and a remote append converge with their original slide references");
+        }
+
+        (Guid Id, string Body)[] outgoing, incoming;
+        using (var a = new Library(left))
+        using (var b = new Library(right))
+        {
+            a.Save(conference);
+            a.ConnectSync(connection);
+            b.ConnectSync(connection);
+            a.SetSlideLink(a.Open(book), 1, second);
+            a.Change(a.Open(book), [new(3, null, Note("A"))]);
+            a.SetSlideLink(a.Open(book), 3, first);
+            outgoing = Deliver(a, b);
+            b.Change(b.Open(book), [new(2, null, Note("B"))]);
+            b.SetSlideLink(b.Open(book), 2, second);
+            incoming = Deliver(b, a);
+            CheckOrder(a);
+            CheckOrder(b);
+        }
+        using (var a = new Library(left))
+        using (var b = new Library(right))
+        {
+            check(a.ImportSync(incoming) == 0 && b.ImportSync(outgoing) == 0,
+                "duplicate sparse notebook batches are ignored after restart");
+            CheckOrder(a);
+            CheckOrder(b);
+            var id = a.Open(book);
+            var old = a.Marks(id, 1).Single();
+            var tooLong = old with { Text = new string('x', 65537) };
+            var atLimit = Note(new string('x', 65536));
+            a.Change(id, [new(1, old, tooLong), new(2, null, atLimit), new(2, null, Note("ordinary"))]);
+            Deliver(a, b);
+            var received = b.Marks(b.Open(book), 2);
+            check(received.Any(m => m.Text == atLimit.Text) && received.Any(m => m.Text == "ordinary")
+                && b.Marks(b.Open(book), 1).Single().Text == "A",
+                "valid edits, including 65,536 characters, publish independently of a rejected note");
+            check(a.Marks(id, 1).Single().Text == tooLong.Text && a.PendingSync == 0
+                && a.SyncOutbox(8).Count == 0 && a.LocalOnlyChanges().Single().Contains("notebook page 1"),
+                "an oversized note stays local with an actionable warning and no retry loop");
+        }
+        using (var a = new Library(left))
+        using (var b = new Library(right))
+        {
+            var id = a.Open(book);
+            var old = a.Marks(id, 1).Single();
+            var longer = old with { Text = old.Text + "!" };
+            a.Change(id, [new(1, old, longer)]);
+            a.Change(id, [new(1, longer, old with { Text = "corrected" })]);
+            Deliver(a, b);
+            check(a.LocalOnlyChanges().Count == 0 && b.Marks(b.Open(book), 1).Single().Text == "corrected",
+                "correction bypasses local-only ancestors across restarts and in the same batch");
+
+            a.Change(id, [new(3, null, Note("left"))]);
+            b.Change(b.Open(book), [new(3, null, Note("right"))]);
+            Deliver(a, b);
+            Deliver(b, a);
+            b.Change(b.Open(book), [new(5, null, Note("after concurrent pages"))]);
+            Deliver(b, a);
+            foreach (var db in new[] { a, b })
+                check(db.Marks(db.Open(book), 5).Single().Text == "after concurrent pages",
+                    "a new page follows both concurrent pages even when their sort positions tie");
+        }
+    }
+
     internal static async Task RunApp(string executable, Conference conference, Book deck, Action<bool, string> check)
     {
         var root = Directory.CreateTempSubdirectory("IndicoInk-sync-app-").FullName;
@@ -107,6 +196,7 @@ internal static class SyncChecks
             }
             var workspace = (await Exchange(new(folder, null))).Workspace;
             check(workspace != Guid.Empty, "a separate process pairs a disposable folder");
+            CheckSparseAndOversizedNotes(root, conference, source, new(folder, workspace), check);
             var unrelated = Directory.CreateDirectory(Path.Combine(root, "unrelated")).FullName;
             var other = await Exchange(new(unrelated, null));
             check(other.Workspace != workspace && (await FolderSync.Run(executable, new(unrelated, workspace), ct)).Error != null,

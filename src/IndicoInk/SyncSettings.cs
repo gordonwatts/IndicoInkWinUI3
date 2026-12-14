@@ -255,6 +255,13 @@ public sealed partial class MainWindow
                 text.Add("Shared edits will be imported when you leave the reader.");
             if (Db.WaitingSync > 0)
                 text.Add("Some shared edits are waiting for their conference agenda.");
+            var localOnly = Db.LocalOnlyChanges();
+            if (localOnly.Count > 0)
+            {
+                text.Add("These changes exceed sync limits and remain on this device. "
+                    + "Shorten long notes to 65,536 characters or fewer, or split them across notes.");
+                text.AddRange(localOnly);
+            }
             if (syncError != null)
                 text.Add(syncError);
             if (folderLarge)

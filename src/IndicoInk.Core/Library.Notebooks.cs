@@ -26,8 +26,7 @@ public sealed partial class Library
         if (Rows("SELECT 1 FROM notebook_pages WHERE book=$p0 LIMIT 1", r => r.GetInt32(0), id).Count > 0)
             return;
         var book = BookFor(id);
-        var last = Pages(id).LastOrDefault();
-        for (int page = 1; page <= last; page++)
+        foreach (int page in Pages(id))
         {
             // Two profiles migrated from the same old library address the same legacy page.
             var stable = Links.Hash(Json(new { book.Event, book.Talk, page }))[..32];
@@ -44,8 +43,16 @@ public sealed partial class Library
         if (present.Count > 0)
             return present.Single();
         var pageId = Guid.NewGuid();
-        Exec("INSERT INTO notebook_pages VALUES($p0,$p1,$p2,$p1)", id, page, pageId.ToString("D"));
-        return (pageId, page);
+        // Display numbers compact on receipt. A remote page at position 3 can
+        // be displayed as page 1, so appends must follow its stored position.
+        // Reserve the intervening positions if the user skips blank pages.
+        var position = Rows(
+            """
+            SELECT position + ($p1 - page) FROM notebook_pages
+            WHERE book=$p0 AND page<$p1 ORDER BY page DESC LIMIT 1
+            """, r => r.GetInt32(0), id, page).DefaultIfEmpty(page).Single();
+        Exec("INSERT INTO notebook_pages VALUES($p0,$p1,$p2,$p3)", id, page, pageId.ToString("D"), position);
+        return (pageId, position);
     }
 
     private int LocateNotebookPage(long id, SyncKey key)
@@ -62,8 +69,17 @@ public sealed partial class Library
         }
         var slot = Rows("SELECT coalesce(max(page),0)+1 FROM notebook_pages WHERE book=$p0",
             r => r.GetInt32(0), id).Single();
+        ClearBlankReference(id, slot);
         Exec("INSERT INTO notebook_pages VALUES($p0,$p1,$p2,$p3)", id, slot, pageId, key.Position);
         return slot;
+    }
+
+    // Browsing a deck can set a reference before the first mark creates a
+    // page. A remote or compacted page must never inherit that blank's link.
+    private void ClearBlankReference(long id, int page)
+    {
+        Exec("DELETE FROM refs WHERE book=$p0 AND page=$p1", id, page);
+        Exec("DELETE FROM notebook_links WHERE book=$p0 AND page=$p1", id, page);
     }
 
     private void SortNotebook(long id)
@@ -74,6 +90,8 @@ public sealed partial class Library
             .Where(move => move.Old != move.New).ToList();
         if (moves.Count == 0)
             return;
+        foreach (var blank in moves.Select(m => m.New).Except(pages))
+            ClearBlankReference(id, blank);
         foreach (var table in new[] { "notebook_pages", "marks", "sync_marks", "refs", "notebook_links" })
         {
             foreach (var (old, _) in moves)
