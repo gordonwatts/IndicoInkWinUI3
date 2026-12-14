@@ -194,8 +194,14 @@ internal static class SyncChecks
                     throw new IOException(result.Error);
                 return result;
             }
-            var workspace = (await Exchange(new(folder, null))).Workspace;
+            var preview = await Exchange(new(folder, null, Pairing: PairingMode.Preview));
+            check(preview.Workspace == Guid.Empty && !Directory.EnumerateFileSystemEntries(folder).Any(),
+                "canceling after a folder preview leaves the empty folder untouched");
+            var workspace = (await Exchange(new(folder, null, Pairing: PairingMode.Create))).Workspace;
             check(workspace != Guid.Empty, "a separate process pairs a disposable folder");
+            check((await Exchange(new(folder, null, Pairing: PairingMode.Preview))).Workspace == workspace
+                && (await FolderSync.Run(executable, new(folder, null, Pairing: PairingMode.Create), ct)).Error != null,
+                "preview identifies an existing library and create cannot silently join it");
             CheckSparseAndOversizedNotes(root, conference, source, new(folder, workspace), check);
             var unrelated = Directory.CreateDirectory(Path.Combine(root, "unrelated")).FullName;
             var other = await Exchange(new(unrelated, null));
@@ -258,6 +264,7 @@ internal static class SyncChecks
                 tablet.Change(tablet.Open(original), [new(1, null, shared)]);
                 tablet.Change(tablet.Open(notebook), [new(1, null, Note("First page"))]);
                 tablet.SetSlideLink(tablet.Open(notebook), 1, new(original.Deck, original.Version!, 1));
+                check(tablet.SyncPreview() == (1, 1, 3), "pairing preview counts the agendas, bookmarks and marked pages");
                 tablet.ConnectSync(new(folder, workspace));
                 check(tablet.PendingSync > 0, "original library is queued on first connection");
             }
@@ -270,6 +277,8 @@ internal static class SyncChecks
                 "a fresh profile discovers the agenda and bookmark");
             check(!File.Exists(laptop.CachePath(original)) && laptop.Marks(laptop.Open(original), 1).Single().Text == "Shared text",
                 "editable marks arrive without copying PDF cache bytes");
+            check(reopened.VersionDetails(original) is (1, not null) && laptop.VersionDetails(original) == (1, null),
+                "saved versions show annotated page counts and a file date only where the PDF exists");
             check(laptop.SlideLink(laptop.Open(notebook), 1) == new SlideReference(original.Deck, original.Version!, 1),
                 "a notebook reference retains the original slide version");
 

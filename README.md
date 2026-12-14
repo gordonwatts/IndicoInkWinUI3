@@ -39,8 +39,8 @@ A refresh preserves annotated material that disappeared upstream. **Materials an
 
 ## Sync between Windows computers
 
-1. On the first computer, open **Settings → Folder sync → Choose sync folder** and select a dedicated empty folder inside OneDrive or Dropbox.
-2. Wait for the provider to deliver the folder and its `workspace.json` to the second computer. Choose that folder in the second app. Each app keeps its own data folder and opens its local library while the shared folder is unavailable.
+1. On the first computer, open **Settings → Folder sync → Choose sync folder** and select a dedicated empty folder inside OneDrive or Dropbox. Review the path, local content totals and sharing details, then choose **Create and sync**. Cancel leaves the folder untouched.
+2. Wait for the provider to deliver the folder and its `workspace.json` to the second computer. Choose that folder in the second app and confirm **Join and sync**. Each app keeps its own data folder and opens its local library while the shared folder is unavailable.
 3. Use **Check now** to check the folder and **Pause sync** to keep edits queued locally. If the folder moves, **Locate sync folder** accepts its existing library ID at the new path. In OneDrive, **Always keep on this device** makes the selected folder available offline.
 
 Sync exchanges conference agendas, bookmarks, editable strokes, text notes, and talk notebook pages. Concurrent strokes and newly written notebook pages are kept. Concurrent edits to the same text note appear as separate editable notes. The app applies incoming changes after you leave the reader so they cannot interrupt an active pen stroke or text edit. Undo and redo send the resulting edits. A merge clears the affected workspace's previous undo history. **Hide on this device** is local. Open the conference URL to show it again.

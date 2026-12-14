@@ -7,6 +7,7 @@ namespace IndicoInk;
 public sealed partial class MainWindow
 {
     private ItemsRepeater? libraryCards;
+    private ScrollViewer? libraryScroll;
     private TextBlock? libraryMessage;
     private CancellationTokenSource? libraryLoad;
 
@@ -18,7 +19,7 @@ public sealed partial class MainWindow
 
     private async void RefreshLibraryCards()
     {
-        if (libraryCards == null || libraryMessage == null)
+        if (libraryCards == null || libraryMessage == null || libraryScroll == null)
             return;
         libraryLoad?.Cancel();
         using var load = new CancellationTokenSource();
@@ -33,7 +34,13 @@ public sealed partial class MainWindow
             }, load.Token);
             if (!load.IsCancellationRequested)
             {
+                var offset = libraryScroll.VerticalOffset;
                 libraryCards.ItemsSource = cards;
+                if (offset > 0)
+                {
+                    libraryScroll.UpdateLayout();
+                    libraryScroll.ChangeView(null, offset, null, true);
+                }
                 libraryMessage.Text = "Open a conference above to see it here.";
                 libraryMessage.Visibility = cards.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
             }

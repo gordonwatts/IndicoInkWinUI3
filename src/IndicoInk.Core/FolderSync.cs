@@ -5,8 +5,10 @@ using System.Text.Json;
 namespace IndicoInk.Core;
 
 public sealed record SyncFile(Guid Id, bool Conference, string? Body = null);
+public enum PairingMode { Automatic, Preview, Create }
 public sealed record FolderRequest(string Folder, Guid? Workspace,
-    SyncFile[]? Publish = null, SyncFile[]? Read = null, bool List = false);
+    SyncFile[]? Publish = null, SyncFile[]? Read = null, bool List = false,
+    PairingMode Pairing = PairingMode.Automatic);
 public sealed record FolderResult(Guid Workspace, Guid[] Published, SyncFile[] Files, string? Error);
 
 public static class FolderSync
@@ -85,19 +87,28 @@ public static class FolderSync
                 throw new DirectoryNotFoundException("The paired folder is unavailable.");
             CheckLink(request.Folder);
             var path = Path.Combine(request.Folder, "workspace.json");
+            var expected = request.Workspace;
             if (!File.Exists(path) && request.Workspace == null)
             {
                 if (Directory.EnumerateFileSystemEntries(request.Folder).Any())
                     throw new IOException("Choose an empty folder or an existing IndicoInk for Windows sync folder.");
+                if (request.Pairing == PairingMode.Preview)
+                    return new(Guid.Empty, [], [], null);
                 var newManifest = new Manifest("indicoink-native-folder", 1, Guid.NewGuid());
+                if (request.Pairing == PairingMode.Create)
+                    expected = newManifest.Workspace;
                 try { Publish(path, JsonSerializer.Serialize(newManifest)); }
-                catch (IOException) when (File.Exists(path)) { }
+                catch (IOException) when (request.Pairing == PairingMode.Automatic && File.Exists(path)) { }
             }
+            else if (request.Pairing == PairingMode.Create)
+                throw new IOException("The folder changed. Review the sync library before joining.");
             var manifest = JsonSerializer.Deserialize<Manifest>(ReadFile(path, 4096));
             if (manifest is not { Format: "indicoink-native-folder", Version: 1 }
-                || manifest.Workspace == Guid.Empty || (request.Workspace != null && request.Workspace != manifest.Workspace))
+                || manifest.Workspace == Guid.Empty || (expected != null && expected != manifest.Workspace))
                 throw new InvalidDataException("This folder belongs to a different sync library or format.");
             workspace = manifest.Workspace;
+            if (request.Pairing == PairingMode.Preview)
+                return new(workspace, [], [], null);
             foreach (bool conference in new[] { true, false })
             {
                 var directory = DirectoryFor(request.Folder, conference);

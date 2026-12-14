@@ -35,6 +35,13 @@ public sealed partial class Library
 
     public SyncConnection? SyncConnection => Setting<SyncConnection>("folderSync");
 
+    public (int Agendas, int Bookmarks, int Pages) SyncPreview() => Rows(
+        """
+        SELECT (SELECT count(*) FROM events),
+               (SELECT count(*) FROM talks WHERE bookmark=1),
+               (SELECT count(*) FROM (SELECT DISTINCT book,page FROM marks))
+        """, r => (r.GetInt32(0), r.GetInt32(1), r.GetInt32(2))).Single();
+
     public void ConnectSync(SyncConnection connection)
     {
         if (SyncConnection is { } current && current.Workspace != connection.Workspace)

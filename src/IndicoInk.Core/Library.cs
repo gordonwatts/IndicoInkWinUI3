@@ -334,6 +334,17 @@ public sealed partial class Library : IDisposable
         .Where(b => b.Book.Talk == book.Talk && b.Book.Deck == book.Deck)
         .Select(b => b.Book).ToList();
 
+    public (int Pages, DateTime? LocalFileDate) VersionDetails(Book book)
+    {
+        var count = Rows(
+            """
+            SELECT count(DISTINCT m.page) FROM books b JOIN marks m ON m.book=b.id
+            WHERE b.event=$p0 AND b.talk=$p1 AND b.deck=$p2
+            """, r => r.GetInt32(0), book.Event, book.Talk, StorageDeck(book)).Single();
+        var file = new FileInfo(CachePath(book));
+        return (count, book.Version != Book.UnknownVersion && file.Exists ? file.LastWriteTime : null);
+    }
+
     public HashSet<string> Bookmarks(string url) =>
         Rows("SELECT id FROM talks WHERE event=$p0 AND bookmark=1", r => r.GetString(0), url)
             .ToHashSet();

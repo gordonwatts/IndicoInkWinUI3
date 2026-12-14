@@ -14,6 +14,13 @@ public sealed partial class MainWindow
     private SyncConnection? syncConnection;
     private Task? syncDatabaseWork;
     private bool syncStarted, scanRequested, syncRequested, waitingToApply;
+    private readonly Microsoft.UI.Xaml.Controls.TextBlock deferredNotice =
+        Label("Shared changes are waiting. Leave the reader to apply them.", 13);
+    private Action? refreshSyncedPage;
+
+    private void UpdateDeferredNotice() =>
+        deferredNotice.Visibility = viewer != null && (discoveredSyncFiles.Length > 0 || waitingToApply)
+            ? Visibility.Visible : Visibility.Collapsed;
 
     private bool SyncEnabled => !syncClosing && syncConnection is { Paused: false };
     private bool CanApplySync => viewer == null && running == null && refreshing == null;
@@ -65,6 +72,7 @@ public sealed partial class MainWindow
         knownSyncFiles.Clear();
         lastReadSyncFile = null;
         waitingToApply = false;
+        UpdateDeferredNotice();
         if (!SyncEnabled)
             return;
         SystemEvents.PowerModeChanged += OnPowerModeChanged;
@@ -110,6 +118,7 @@ public sealed partial class MainWindow
                 var seen = discoveredSyncFiles.Select(f => f.Id).ToHashSet();
                 discoveredSyncFiles = [.. discoveredSyncFiles,
                     .. files.Where(f => !knownSyncFiles.ContainsKey(f.Id) && seen.Add(f.Id))];
+                UpdateDeferredNotice();
                 if (scan)
                     RequestFolderScan();
                 else
@@ -156,6 +165,7 @@ public sealed partial class MainWindow
 
     private void ScheduleDeferredImport()
     {
+        UpdateDeferredNotice();
         if (CanApplySync && (discoveredSyncFiles.Length != 0 || waitingToApply))
             ScheduleFolderSync();
     }

@@ -55,7 +55,28 @@ public sealed partial class MainWindow
             return;
         FolderSync.CheckLocation(Db.Folder, folder.Path);
         var current = Db.SyncConnection;
-        var result = await ExchangeFolder(new(folder.Path, current?.Workspace), ct);
+        var preview = await ExchangeFolder(new(folder.Path, current?.Workspace, Pairing: PairingMode.Preview), ct);
+        if (preview.Error != null)
+            throw new IOException(preview.Error);
+        var create = preview.Workspace == Guid.Empty;
+        var totals = await OnSyncDatabase(db => db.SyncPreview(), ct);
+        var details = Column(
+            Label(folder.Path),
+            Label(create ? "This folder is empty. IndicoInk will create a shared library here."
+                : "Changes from this shared library will merge with your local notes and agendas."),
+            Label($"All local conferences will sync, including any hidden on this device. "
+                + $"Agendas: {totals.Agendas}   Bookmarks: {totals.Bookmarks}   Annotated pages: {totals.Pages}"),
+            Label("Anyone who can read the folder can see your agendas, bookmarks, ink and text. "
+                + "People with write access can change them. Only use a folder you trust."),
+            Label("PDFs, API keys, settings and reading position stay on this device."));
+        ct.ThrowIfCancellationRequested();
+        if (!await Dialog(create ? "Create a shared library?" : "Join this shared library?",
+                details, create ? "Create and sync" : "Join and sync"))
+            return;
+        ct.ThrowIfCancellationRequested();
+        var result = await ExchangeFolder(create
+            ? new(folder.Path, null, Pairing: PairingMode.Create)
+            : new(folder.Path, preview.Workspace), ct);
         if (result.Error != null)
             throw new IOException(result.Error);
         var path = folder.Path;
@@ -153,7 +174,7 @@ public sealed partial class MainWindow
                                 ct.ThrowIfCancellationRequested();
                                 try
                                 {
-                                    applied += db.ImportSync([(file.Id, file.Body!)]);
+                                    applied += db.ImportSync(new[] { (file.Id, file.Body!) });
                                     received.Add(file.Id);
                                 }
                                 catch (Exception ex) when (ex is InvalidDataException or JsonException)
@@ -226,6 +247,8 @@ public sealed partial class MainWindow
                         conference = currentConference;
                     if (section == "Library")
                         RefreshLibraryCards();
+                    else if (viewer == null && currentConference != null && conference?.Url == eventUrl)
+                        refreshSyncedPage?.Invoke();
                 }
             }
             if (syncRequested || scanRequested || pending > 0)
@@ -237,6 +260,7 @@ public sealed partial class MainWindow
 
     private void UpdateSyncCaption()
     {
+        UpdateDeferredNotice();
         if (syncCaption == null)
             return;
         var connection = Db.SyncConnection;
@@ -251,8 +275,6 @@ public sealed partial class MainWindow
                 : syncAttempt != null ? "Checking shared folder…"
                 : pending > 0 ? $"{pending} local changes waiting to publish."
                 : "Local changes are saved.");
-            if (viewer != null && discoveredSyncFiles.Length != 0)
-                text.Add("Shared edits will be imported when you leave the reader.");
             if (Db.WaitingSync > 0)
                 text.Add("Some shared edits are waiting for their conference agenda.");
             var localOnly = Db.LocalOnlyChanges();

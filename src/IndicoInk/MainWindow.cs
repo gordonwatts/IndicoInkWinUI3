@@ -118,7 +118,17 @@ public sealed partial class MainWindow : Window
         shell.RowDefinitions.Add(new() { Height = GridLength.Auto });
         shell.Children.Add(nav);
         reader.Visibility = Visibility.Collapsed;
-        shell.Children.Add(reader);
+        var readerLayer = new Grid();
+        readerLayer.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+        readerLayer.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        readerLayer.Children.Add(reader);
+        deferredNotice.Margin = new Thickness(8, 3, 8, 3);
+        deferredNotice.Visibility = Visibility.Collapsed;
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
+            deferredNotice, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        Grid.SetRow(deferredNotice, 1);
+        readerLayer.Children.Add(deferredNotice);
+        shell.Children.Add(readerLayer);
         leaveFullscreen = IconButton(Symbol.BackToWindow, "Exit full screen", ToggleFullscreen);
         leaveFullscreen.HorizontalAlignment = HorizontalAlignment.Right;
         leaveFullscreen.VerticalAlignment = VerticalAlignment.Top;
@@ -525,6 +535,7 @@ public sealed partial class MainWindow : Window
             nav.IsPaneOpen = false;
         if (name != "Settings")
             syncCaption = null;
+        refreshSyncedPage = null;
         body.Content = name switch
         {
             "Library" => LibraryPage(),
@@ -565,7 +576,8 @@ public sealed partial class MainWindow : Window
         };
         libraryMessage = Label("Loading conferences…");
         var cards = new Grid();
-        cards.Children.Add(Scroll(libraryCards));
+        libraryScroll = Scroll(libraryCards);
+        cards.Children.Add(libraryScroll);
         cards.Children.Add(libraryMessage);
         RefreshLibraryCards();
         return Sections(intro, cards);

@@ -73,7 +73,7 @@ public sealed partial class MainWindow
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
         };
-        void Populate()
+        void Populate(double restoreList = 0)
         {
             IEnumerable<Talk> matches = displayTalks;
             if (name == "Bookmarks")
@@ -223,7 +223,7 @@ public sealed partial class MainWindow
                         """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"/></DataTemplate>""")
                 };
                 list.ElementPrepared += (_, e) => ((ContentControl)e.Element).Content = Card(entries[e.Index]);
-                results.Content = Scroll(list);
+                results.Content = RestoredList(list, restoreList);
                 return;
             }
             // Split the day into contiguous session blocks. Parallel blocks have a shared
@@ -431,7 +431,31 @@ public sealed partial class MainWindow
         else
             top.Children.Add(Btn("Export event notes", () => Run(ct => Export(null, ct))));
         Populate();
+        refreshSyncedPage = () =>
+        {
+            // Day offsets already follow each agenda. Keep the live search
+            // box and its selection intact when only the results change.
+            if (name == "Agenda")
+            {
+                body.Content = AgendaPage(name);
+                return;
+            }
+            ev = conference!;
+            title.Text = name + " · " + ev.Title;
+            bookmarks = Db.Bookmarks(ev.Url);
+            counts = Db.Counts(ev.Url);
+            displayTalks = ev.Talks.Select(t => DisplayTime(t, ev.Zone)).ToList();
+            Populate((results.Content as ScrollViewer)?.VerticalOffset ?? 0);
+        };
         return Sections(top, results);
+    }
+
+    private static ScrollViewer RestoredList(UIElement content, double offset)
+    {
+        var view = Scroll(content);
+        if (offset > 0)
+            view.Loaded += (_, _) => view.ChangeView(null, offset, null, true);
+        return view;
     }
 
     private void OpenLinkedAgenda(Talk t, bool inApp = true)
@@ -492,7 +516,7 @@ public sealed partial class MainWindow
         return decks.FirstOrDefault(m => m.Url == choice) ?? decks.FirstOrDefault();
     }
 
-    private void Details(Talk t)
+    private void Details(Talk t, double restore = 0)
     {
         talk = t;
         title.Text = t.Title;
@@ -552,21 +576,31 @@ public sealed partial class MainWindow
             foreach (var prior in Db.AnnotatedVersions(b)
                 .Where(v => v.Version != Db.CachedVersion(b) || !File.Exists(Db.CachePath(v))))
             {
-                var available = prior.Version != Book.UnknownVersion && File.Exists(Db.CachePath(prior));
+                var (pages, date) = Db.VersionDetails(prior);
+                var available = date.HasValue;
                 var versionLabel = prior.Version == Book.UnknownVersion ? "Original PDF version unknown"
                     : $"Annotated version {prior.Version![..10]}";
-                versions.Children.Add(Row(Label(versionLabel),
-                    Btn(available ? "Open saved version" : "Open ink and text",
-                        () => Run(ct => OpenWorkspace(t, m, ct, prior.Version, !available)))));
+                var count = pages == 1 ? "1 annotated page" : $"{pages} annotated pages";
+                var status = available ? $"Local PDF dated {date:d}" : "Original PDF unavailable";
+                versions.Children.Add(Label($"{versionLabel} · {count} · {status}"));
+                var options = Tools(Btn(available ? "Open saved version" : "Open ink and text",
+                    () => Run(ct => OpenWorkspace(t, m, ct, prior.Version, !available))));
                 if (!available && prior.Version != Book.UnknownVersion)
-                    versions.Children.Add(Btn("Try downloading this version",
+                    options.Children.Add(Btn("Try downloading this version",
                         () => Run(ct => OpenWorkspace(t, m, ct, prior.Version))));
+                versions.Children.Add(options);
             }
             panel.Children.Add(Surface(versions, 12));
         }
         if (!t.Materials.Any(m => m.IsSlide))
             panel.Children.Add(Label("No slide deck is attached. Use the notebook for this talk."));
-        body.Content = Scroll(panel);
+        var view = RestoredList(panel, restore);
+        body.Content = view;
+        refreshSyncedPage = () =>
+        {
+            if (conference?.Talks.FirstOrDefault(item => item.Id == t.Id) is { } updated)
+                Details(updated, view.VerticalOffset);
+        };
     }
 
     private async Task CheckVersion(Book book, Material m, CancellationToken ct)
@@ -689,6 +723,7 @@ public sealed partial class MainWindow
         }
         viewer?.Dispose();
         viewer = next;
+        UpdateDeferredNotice();
         if (material != null && documentVersion == null) Db.Select(b);
         talk = t;
         if (reader.Children.Count > 1) reader.Children.RemoveAt(0);

@@ -215,7 +215,7 @@ internal sealed partial class Workspace : IDisposable
             if (!positionUpdate && double.IsFinite(e.NewValue))
                 Go((int)e.NewValue, animate: true);
         };
-        var heading = Label(Talk.Title + (!Book.IsNotebook && path == null ? " · Original PDF unavailable" : ""), 18);
+        var heading = Label(Talk.Title, 18);
         heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         heading.TextTrimming = TextTrimming.CharacterEllipsis;
         heading.MaxLines = 2;
@@ -301,7 +301,8 @@ internal sealed partial class Workspace : IDisposable
                 Content = new SymbolIcon(Symbol.Edit),
                 Flyout = toolFlyout = new Flyout { Content = Column(tools, pens, edits, zoom) }
             };
-            bar.Children.Add(Label("Reference slides", 16));
+            bar.Children.Add(Label(Book.Version is { Length: >= 10 } hash
+                ? $"Reference slides · {hash[..10]}" : "Reference slides", 16));
             bar.Children.Add(Named(referenceTools, "Reference slide tools"));
             bar.Children.Add(paging);
         }
@@ -358,6 +359,20 @@ internal sealed partial class Workspace : IDisposable
             };
             var reading = ReadingPane(bar, back);
             content = reading;
+            if (path == null)
+            {
+                // Full screen hides the title and moves the pen strip into the
+                // reading pane. Keep the missing PDF notice visible below both.
+                var warning = Label("Original PDF unavailable. Showing saved ink and text only.");
+                warning.Margin = new Thickness(8, 4, 8, 4);
+                var pane = new Grid();
+                pane.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+                pane.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                pane.Children.Add(reading);
+                Grid.SetRow(warning, 1);
+                pane.Children.Add(warning);
+                content = pane;
+            }
             placeDrawingTools = full =>
             {
                 if (full) { header.Children.Remove(strip); reading.Children.Add(strip); }
@@ -927,13 +942,17 @@ internal sealed partial class Workspace : IDisposable
         if (!File.Exists(cached))
         {
             reference = 0;
-            followReference = page => openReference.Visibility =
-                page == saved.Page ? Visibility.Collapsed : Visibility.Visible;
-            return Sections(
+            var download = Tools(Label("Reference PDF unavailable."),
                 Btn(exact == null ? "Load reference slides" : "Download original reference slides",
-                    () => Host.LoadReference(this, m, b.Version)),
-                notes
-            );
+                    () => Host.LoadReference(this, m, b.Version)));
+            followReference = page =>
+            {
+                var link = Host.Db.SlideLink(Id, page);
+                var different = link != null && (link.Deck != b.Deck || link.Version != b.Version);
+                openReference.Visibility = different ? Visibility.Visible : Visibility.Collapsed;
+                download.Visibility = different ? Visibility.Collapsed : Visibility.Visible;
+            };
+            return Sections(download, notes);
         }
         reference = exact?.Slide ?? Host.Db.Reference(Id, saved.Page) ?? Host.Db.View(Host.Db.Open(b)).Page;
         referenceEditor = new Workspace(Host, b, Talk, m, cached, reference);
