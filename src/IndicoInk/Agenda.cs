@@ -60,10 +60,13 @@ public sealed partial class MainWindow
             SelectedIndex = -1,
             MinWidth = 135,
         };
+        var annotatedDays = displayTalks.Where(t => counts.ContainsKey(t.Id)).Select(t => t.Day).ToHashSet();
         foreach (var date in days)
         {
             var label = DateOnly.TryParseExact(date, "yyyy-MM-dd", out var parsed)
                 ? parsed.ToString("dddd, MMM d, yyyy") : date;
+            if (annotatedDays.Contains(date))
+                label += " · Annotated";
             dates.Items.Add(new ComboBoxItem { Content = label, Tag = date });
         }
         dates.SelectedIndex = days.IndexOf(day);
@@ -105,6 +108,9 @@ public sealed partial class MainWindow
                     "Bookmarks" => "Use the star beside a talk to bookmark it.",
                     "Annotated" => "Talks appear here when you write on a slide or notebook page.",
                     "Search" => "No talks match your search.",
+                    "Agenda" when agendaFilter == "Annotated" && annotatedDays.Count > 0 =>
+                        "No annotations on this day. Choose a day marked Annotated or open Annotated to see all days.",
+                    "Agenda" when agendaFilter == "Annotated" => "No talks have annotations yet.",
                     _ => "No talks match this day and filter."
                 });
                 return;
