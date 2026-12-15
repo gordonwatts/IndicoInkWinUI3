@@ -301,7 +301,8 @@ internal sealed partial class Workspace : IDisposable
                 Content = new SymbolIcon(Symbol.Edit),
                 Flyout = toolFlyout = new Flyout { Content = Column(tools, pens, edits, zoom) }
             };
-            bar.Children.Add(Label("Reference slides", 16));
+            bar.Children.Add(Label(Book.Version is { Length: >= 10 } hash
+                ? $"Reference slides · {hash[..10]}" : "Reference slides", 16));
             bar.Children.Add(Named(referenceTools, "Reference slide tools"));
             bar.Children.Add(paging);
         }
@@ -358,6 +359,20 @@ internal sealed partial class Workspace : IDisposable
             };
             var reading = ReadingPane(bar, back);
             content = reading;
+            if (path == null)
+            {
+                // Full screen hides the title and moves the pen strip into the
+                // reading pane. Keep the missing PDF notice visible below both.
+                var warning = Label("Original PDF unavailable. Showing saved ink and text only.");
+                warning.Margin = new Thickness(8, 4, 8, 4);
+                var pane = new Grid();
+                pane.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+                pane.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                pane.Children.Add(reading);
+                Grid.SetRow(warning, 1);
+                pane.Children.Add(warning);
+                content = pane;
+            }
             placeDrawingTools = full =>
             {
                 if (full) { header.Children.Remove(strip); reading.Children.Add(strip); }
@@ -477,6 +492,12 @@ internal sealed partial class Workspace : IDisposable
     {
         TextPage?.FinishText(true);
         referenceEditor?.SaveText();
+    }
+
+    internal void SavePosition()
+    {
+        SaveText();
+        Save();
     }
 
     private Action? updatePageLabel;
@@ -855,8 +876,8 @@ internal sealed partial class Workspace : IDisposable
             AddBlankPage();
             Save();
         }
-        if (Book.IsNotebook && reference > 0 && Host.Db.Reference(Id, page) == null)
-            Host.Db.Reference(Id, page, reference);
+        if (Book.IsNotebook && reference > 0 && annotated.Contains(page) && Host.Db.SlideLink(Id, page) == null)
+            SaveSlideReference(page, reference);
     }
 
     private void ListPages() => pageList.ItemsSource = pages
@@ -885,40 +906,71 @@ internal sealed partial class Workspace : IDisposable
 
     private Material? Preferred() => Host.DefaultDeck(Talk);
 
+    private void SaveSlideReference(int page, int slide)
+    {
+        if (referenceEditor?.Book is { Version: { } version } deck && Host.Db.HasMarks(Id, page))
+            Host.Db.SetSlideLink(Id, page, new(deck.Deck, version, slide));
+    }
+
     private async Task<FrameworkElement> ReferencePane(ActionPanel notebookTools)
     {
-        var notes = Sections(Surface(notebookTools, 6), scroll);
+        var openReference = Btn("Open this page’s reference", () =>
+        {
+            Host.SwitchWorkspace(Talk, null);
+        });
+        openReference.Visibility = Visibility.Collapsed;
+        var notes = Sections(Surface(Column(notebookTools, openReference), 6), scroll);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(notes, "Talk notebook");
-        var m = Preferred();
+        var exact = Host.Db.SlideLink(Id, saved.Page);
+        var m = exact == null ? Preferred() : Talk.Materials.FirstOrDefault(m => m.Url == exact.Deck)
+            ?? new Material("Reference slides", exact.Deck);
         if (m == null)
         {
             reference = 0;
             return notes;
         }
         notebookTools.Children.Insert(0, Label("Notebook", 16));
-        var b = Book with { Deck = m.Url };
+        var b = Book with { Deck = m.Url, Version = exact?.Version ?? Host.Db.CachedVersion(Book with { Deck = m.Url }) };
         var cached = Host.Db.CachePath(b);
+        if (File.Exists(cached) && b.Version == null)
+        {
+            var hash = await Library.PdfHash(cached, default);
+            Host.Db.BindCachedBook(b, cached, hash, adoptLegacy: true);
+            b = b with { Version = hash };
+            cached = Host.Db.CachePath(b);
+        }
         if (!File.Exists(cached))
         {
             reference = 0;
-            return Sections(
-                Btn("Load reference slides", () => Host.LoadReference(this, m)),
-                notes
-            );
+            var download = Tools(Label("Reference PDF unavailable."),
+                Btn(exact == null ? "Load reference slides" : "Download original reference slides",
+                    () => Host.LoadReference(this, m, b.Version)));
+            followReference = page =>
+            {
+                var link = Host.Db.SlideLink(Id, page);
+                var different = link != null && (link.Deck != b.Deck || link.Version != b.Version);
+                openReference.Visibility = different ? Visibility.Visible : Visibility.Collapsed;
+                download.Visibility = different ? Visibility.Collapsed : Visibility.Visible;
+            };
+            return Sections(download, notes);
         }
-        reference = Host.Db.Reference(Id, saved.Page) ?? Host.Db.View(Host.Db.Open(b)).Page;
+        reference = exact?.Slide ?? Host.Db.Reference(Id, saved.Page) ?? Host.Db.View(Host.Db.Open(b)).Page;
         referenceEditor = new Workspace(Host, b, Talk, m, cached, reference);
         await referenceEditor.Initialize();
         reference = Math.Clamp(reference, 1, referenceEditor.pages.Count);
         referenceEditor.pageChanged = slide =>
         {
             reference = slide;
-            if (restored && !disposed)
-                Host.Db.Reference(Id, current, slide);
+            if (restored && !disposed && openReference.Visibility == Visibility.Collapsed)
+                SaveSlideReference(current, slide);
         };
         followReference = page =>
         {
-            if (Host.Db.Reference(Id, page) is int stored)
+            var link = Host.Db.SlideLink(Id, page);
+            var different = link != null && (link.Deck != b.Deck || link.Version != b.Version);
+            openReference.Visibility = different ? Visibility.Visible : Visibility.Collapsed;
+            referenceEditor.Root.Visibility = different ? Visibility.Collapsed : Visibility.Visible;
+            if (!different && (link?.Slide ?? Host.Db.Reference(Id, page)) is int stored)
                 referenceEditor.Go(stored);
         };
         var grid = new Grid();

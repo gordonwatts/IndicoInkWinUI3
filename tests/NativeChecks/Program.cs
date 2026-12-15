@@ -137,17 +137,22 @@ internal static class Program
         Console.WriteLine("PASS complete widescreen slide and right-edge ink at 100%, 125% and 150% raster scales.");
         var id = db.Open(b);
         db.Change(id, [new(1, null, new("s", "#111111", 2, [new(.5f, .5f)]))]);
+        var original = b with { Version = db.CachedVersion(b) };
         var newPdf = Path.Combine(temp, "updated.pdf");
         File.Copy(file, newPdf);
-        db.ReplaceCachedBook(b, newPdf, Links.Hash("fixture revision"));
+        File.AppendAllText(newPdf, "\n% fixture revision\n");
+        var newHash = await Library.PdfHash(newPdf, default);
+        db.BindCachedBook(b, newPdf, newHash);
         if (
             !File.Exists(db.CachePath(b))
-            || db.Annotated(uri).Count != 0
+            || !File.Exists(db.CachePath(original))
+            || db.AnnotatedVersions(b).Single() != original
+            || db.Marks(db.Open(original), 1).Single().Id != "s"
             || db.Pages(db.Open(b)).Count != 0
         )
             throw new Exception("Replacement did not switch the book atomically.");
         Console.WriteLine(
-            "PASS explicit deck replacement switches cached file and removes superseded annotations."
+            "PASS deck replacement opens new slides and preserves the original PDF and ink."
         );
         if (ppt != null)
         {

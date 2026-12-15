@@ -64,8 +64,9 @@ function Find-Control([string]$value,[switch]$ById){
         if($el){return $el}
         Start-Sleep -Milliseconds 100
     }
-    $names=$win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object {$_.Current.Name} | Where-Object {$_} | Select-Object -First 60
-    throw "Missing control '$value'. Visible controls: $($names -join ', ')"
+    $names=@($win.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition) | ForEach-Object {$_.Current.Name} | Where-Object {$_})
+    $visible=if($names.Count -gt 80){@($names | Select-Object -First 60)+@($names | Select-Object -Last 20)}else{$names}
+    throw "Missing control '$value' at $((Get-PSCallStack | Select-Object -Skip 1 -First 1).Location). Visible controls: $($visible -join ', ')"
 }
 function Invoke-Control([string]$name){
     $el=Find-Control $name
@@ -657,7 +658,7 @@ try {
     $null=Find-Control 'Page 2 / 3'
     $null=Find-Control 'Reference 2 / 3'
     $combined=Export-TestTalk
-    if($combined -notmatch '### Note page 2' -or $combined -notmatch 'Reference slide: 1' -or $combined -notmatch 'Reference slide: 2' -or ([regex]::Matches($combined,'data:image/png;base64,')).Count -ne 4 -or $combined -notmatch '### Slide 2'){throw 'Notebook export lost a page or its slide reference.'}
+    if($combined -notmatch '### Note page 2' -or $combined -notmatch 'Reference slide: 1 .*PDF version `[a-f0-9]{64}`' -or $combined -notmatch 'Reference slide: 2 .*PDF version `[a-f0-9]{64}`' -or ([regex]::Matches($combined,'data:image/png;base64,')).Count -ne 4 -or $combined -notmatch '### Slide 2'){throw 'Notebook export lost a page or its slide reference.'}
     Invoke-Control 'Back to agenda'
     $eventMarkdown=Export-TestTalk -Event
     if($eventMarkdown -notmatch '### Note page 2'){throw 'Conference export missing written notes.'}

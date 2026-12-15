@@ -12,7 +12,7 @@ public partial class App : Application
 
     public App() => InitializeComponent();
 
-    protected override void OnLaunched(LaunchActivatedEventArgs args)
+    protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
         var folder = Environment.GetEnvironmentVariable("INDICOINK_NATIVE_DATA")
             ?? Path.Combine(
@@ -47,7 +47,8 @@ public partial class App : Application
             Exit();
             return;
         }
-        main = new MainWindow(folder, url);
+        var library = await Task.Run(() => new Library(folder));
+        main = new MainWindow(library, url);
         main.Activate();
         _ = Listen(name);
     }
