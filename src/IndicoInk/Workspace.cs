@@ -352,7 +352,7 @@ internal sealed partial class Workspace : IDisposable
             header.RowDefinitions.Add(new() { Height = GridLength.Auto });
             header.SizeChanged += (_, e) =>
             {
-                bool narrow = e.NewSize.Width < 680;
+                bool narrow = e.NewSize.Width < 760;
                 Grid.SetColumn(strip, narrow ? 0 : 2);
                 Grid.SetRow(strip, narrow ? 1 : 0);
                 Grid.SetColumnSpan(strip, narrow ? 4 : 1);
