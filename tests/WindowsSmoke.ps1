@@ -80,6 +80,19 @@ function Invoke-Control([string]$name){
     }
     Invoke-Element $el
 }
+function Invoke-SavedNote([string]$name){
+    # The enclosing scroll viewer can inherit the name before its button
+    # is available, particularly just after cancelling an edit.
+    $condition=[System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
+    for($i=0;$i -lt 50;$i++){
+        $button=$win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+        if($button){Invoke-Element $button;return}
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Saved note button unavailable: $name"
+}
 function Invoke-Element($el){
     $pattern=$null
     if($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$pattern.Invoke();return}
@@ -598,11 +611,11 @@ try {
         (Find-Control 'Pen').SetFocus()
         $null=Find-Control 'Native export acceptance'
         Invoke-Control 'Pen'
-        Invoke-Control 'Native export acceptance'
+        Invoke-SavedNote 'Native export acceptance'
         $editor=Find-Control 'Note text on page 1'
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('   ')
         (Find-Control 'Pen').SetFocus()
-        Invoke-Control 'Native export acceptance'
+        Invoke-SavedNote 'Native export acceptance'
         $editor=Find-Control 'Note text on page 1'
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Edited note`r`nwith a second line")
         if($editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -notmatch 'with a second line'){throw 'The inline editor lost the second line.'}
@@ -612,9 +625,9 @@ try {
         Invoke-Control 'Redo'
         $null=Find-Control 'Slide 1, annotated'
         Invoke-Control 'Show only annotated slides'
-        Invoke-Control "Edited note`nwith a second line"
+        Invoke-SavedNote "Edited note`nwith a second line"
         Invoke-Control 'Cancel note on page 1'
-        Invoke-Control "Edited note`nwith a second line"
+        Invoke-SavedNote "Edited note`nwith a second line"
         Invoke-Control 'Delete note on page 1'
         $null=Find-Control 'No annotated slides yet.'
         Invoke-Control 'Undo'
