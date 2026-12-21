@@ -224,7 +224,9 @@ internal sealed partial class Workspace : IDisposable
         if (!Book.IsNotebook || Preferred() != null)
             actions.Children.Add(Btn(Book.IsNotebook ? "Open slides" : "Notebook",
                 () => Host.SwitchWorkspace(Talk, Book.IsNotebook ? Preferred() : null)));
-        actions.Children.Add(IconButton(Symbol.Save, "Export annotated slides", () => Host.ExportTalk(Talk)));
+        var export = Btn("Export talk notes…", () => Host.ExportTalk(Talk));
+        ToolTipService.SetToolTip(export, "Save this talk’s annotated slides and notebook pages as Markdown");
+        actions.Children.Add(export);
         var extra = new List<MenuFlyoutItemBase> { Command("Copy talk URL", () => Host.Copy(Talk.Url)) };
         if (material != null)
             extra.Add(Command("Copy slide URL", () => Host.Copy(material.Url)));
@@ -249,6 +251,7 @@ internal sealed partial class Workspace : IDisposable
             header.Children.Add(heading);
         Grid.SetColumn(actions, 2);
         header.Children.Add(actions);
+        header.SizeChanged += (_, e) => actions.MaxWidth = Math.Max(160, e.NewSize.Width - 210);
 
         var navigate = new Button { Content = "Pages" };
         var navigation = Column(Tools(IconButton(Symbol.Home, "First page", () => Go(1)),
@@ -352,7 +355,7 @@ internal sealed partial class Workspace : IDisposable
             header.RowDefinitions.Add(new() { Height = GridLength.Auto });
             header.SizeChanged += (_, e) =>
             {
-                bool narrow = e.NewSize.Width < 560;
+                bool narrow = e.NewSize.Width < 760;
                 Grid.SetColumn(strip, narrow ? 0 : 2);
                 Grid.SetRow(strip, narrow ? 1 : 0);
                 Grid.SetColumnSpan(strip, narrow ? 4 : 1);
