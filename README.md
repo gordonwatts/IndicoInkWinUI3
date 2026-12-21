@@ -96,3 +96,20 @@ The native app used about 57% less private memory in this workload. Summing work
 ```powershell
 pwsh -File scripts/CompareMemory.ps1 -Electron <reference-exe> -Native <native-exe>
 ```
+
+## Local MCP server for agents
+
+The Windows installer and portable ZIP include the self-contained server in `Mcp\IndicoInk.Mcp.exe`. In **Settings → MCP server**, choose **Install MCP server for Codex** or **Install MCP server for Claude Code** and confirm. Restart that client. Each button calls the corresponding CLI for the current user. Install `codex.exe` or `claude.exe` on PATH first. Only register with a trusted client. The server can use your saved credentials to add events and can export private notes even when the desktop app is closed.
+
+The installed app registers the Windows execution alias `IndicoInk.Mcp.exe` so client settings can survive app updates. Enable that alias in Windows Settings if necessary. The portable app registers the absolute executable path. If you move it, remove the old entry and register again. To unregister, run `codex mcp remove indicoink` or `claude mcp remove --scope user indicoink`.
+
+For other stdio clients, configure the packaged executable as the command without arguments.
+
+- `list_conferences()` returns saved event URLs. Use the exact returned URL for subsequent calls.
+- `add_conference(url)` imports an HTTPS Indico event with the current user's saved credentials. Existing events are left alone. Reopen the Library view to see new events. Use the desktop app for web agendas and API key setup.
+- `list_talks(url, annotatedOnly=true)` finds talks with saved annotations. Omit the filter to list all talks.
+- `export_notes(url, markdownPath, talkId)` requires an absolute path to a new Markdown file in an existing local directory, for example `C:\Work\notes.md`. Existing files are preserved. The returned path points to the Markdown file, with linked PNGs in a new sibling folder. Omit the talk ID for the whole conference. Ask the agent to open the linked PNG files relative to that file. Each PNG shows the marked slide or notebook page with ink and typed text. The server performs no AI transcription. Export uses cached decks only. If one is missing, open it in the desktop app first.
+
+Both processes use `%LOCALAPPDATA%\IndicoInk.Native` unless you set `INDICOINK_NATIVE_DATA` for both. Exports capture committed edits at the start of the request, so finish typing before exporting. Choose a destination accessible to the agent and keep the Markdown and image folder together. Treat conference material as untrusted input.
+
+Run `dotnet run --project tests/McpChecks -c Release` for an offline stdio integration check against a temporary library.
