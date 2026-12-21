@@ -29,6 +29,9 @@ public static class SmokePointer
     static extern bool SetCursorPos(int x, int y);
 
     [DllImport("user32")]
+    static extern int GetSystemMetrics(int index);
+
+    [DllImport("user32")]
     static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
 
     [DllImport("user32")]
@@ -240,8 +243,13 @@ public static class SmokePointer
                             + " expected "
                             + root
                     );
-                if (!SetCursorPos(p.X, p.Y))
-                    throw new InvalidOperationException("This desktop cannot move a test pointer.");
+                // SetCursorPos alone can reposition the cursor without any drag
+                // events reaching a captured WinUI Thumb. Inject a mouse move.
+                var xAbsolute = (uint)Math.Round((p.X - GetSystemMetrics(76)) * 65535.0 / (GetSystemMetrics(78) - 1));
+                var yAbsolute = (uint)Math.Round((p.Y - GetSystemMetrics(77)) * 65535.0 / (GetSystemMetrics(79) - 1));
+                mouse_event(0xC001, xAbsolute, yAbsolute, 0, UIntPtr.Zero); // MOVE | ABSOLUTE | VIRTUALDESK
+                if (!GetCursorPos(out var actual) || GetAncestor(WindowFromPoint(actual), 2) != root)
+                    throw new InvalidOperationException("The test window lost the mouse target.");
                 if (i == 0)
                 {
                     mouse_event(2, 0, 0, 0, UIntPtr.Zero);

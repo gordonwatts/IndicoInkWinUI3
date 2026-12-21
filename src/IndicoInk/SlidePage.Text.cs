@@ -107,6 +107,8 @@ internal sealed partial class SlidePage
         EditNote(card);
     }
 
+    internal void RefitEditor() => activeNote?.Position();
+
     private void EditNote(NoteCard card)
     {
         if (activeNote == card) return;
@@ -159,7 +161,16 @@ internal sealed partial class SlidePage
             IsHitTestVisible = page.workspace.Tool != "Eraser";
             RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
             RowDefinitions.Add(new() { Height = GridLength.Auto });
-            SizeChanged += (_, _) => Position();
+            SizeChanged += (_, _) =>
+            {
+                Position();
+                if (Editor != null && !Dragging)
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (Editor != null && page.activeNote == this)
+                            StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                    });
+            };
             LostFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (Editor != null && page.activeNote == this && !Dragging && !ContainsFocus())
@@ -204,7 +215,8 @@ internal sealed partial class SlidePage
             double w = page.Frame.Width, h = page.Frame.Height;
             if (!(w > 0 && h > 0)) return;
             Width = Math.Min(w, Math.Max(Editor == null ? 1 : 256, Draft.TextWidth * w));
-            MaxHeight = h;
+            var viewport = page.workspace.EditorViewportHeight;
+            MaxHeight = Editor == null || viewport <= 0 ? h : Math.Min(h, Math.Max(48, viewport - 12));
             if (body is ScrollViewer { Content: Button { Content: TextBlock text } } saved)
             {
                 text.FontSize = Math.Max(10, .019 * w);
@@ -212,7 +224,7 @@ internal sealed partial class SlidePage
             }
             if (Editor != null)
             {
-                Editor.MaxHeight = Math.Max(1, h - Math.Max(44, commands?.ActualHeight ?? 0) - 2);
+                Editor.MaxHeight = Math.Max(1, MaxHeight - Math.Max(44, commands?.ActualHeight ?? 0) - 2);
                 Editor.MinHeight = Math.Min(76, Editor.MaxHeight);
             }
             // Re-evaluate after text wrapping, a pane resize or a keyboard layout change.
@@ -328,7 +340,6 @@ internal sealed partial class SlidePage
             Body(box);
             box.Focus(FocusState.Programmatic);
             box.SelectionStart = box.Text.Length;
-            DispatcherQueue.TryEnqueue(() => { if (Editor == box) StartBringIntoView(); });
         }
     }
 }
