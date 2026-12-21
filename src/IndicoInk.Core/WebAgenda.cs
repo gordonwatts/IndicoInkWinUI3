@@ -39,6 +39,10 @@ public static class WebAgenda
             links.Add(link.AbsoluteUri);
             a.TextContent += " [" + link.AbsoluteUri + "] ";
         }
+        string? Validated(string value) =>
+            value.Length > 0 && Links.Web(value, basis) is Uri uri && links.Contains(uri.AbsoluteUri)
+                ? uri.AbsoluteUri : null;
+
         var body = document.Body?.TextContent ?? "";
         if (body.Length > 500_000)
             throw new InvalidDataException("The agenda page is too large to extract.");
@@ -95,9 +99,6 @@ public static class WebAgenda
             .FirstOrDefault(c => c.Str("type") == "output_text")
             .Str("text");
         var data = JsonNode.Parse(result);
-        string? Validated(string value) =>
-            value.Length > 0 && Links.Web(value, basis) is Uri uri && links.Contains(uri.AbsoluteUri)
-                ? uri.AbsoluteUri : null;
         var priorIds = previous?.Talks.Select(t => t.Id).ToHashSet() ?? [];
         var talks = new List<Talk>();
         foreach (var item in data.Children("talks"))

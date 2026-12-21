@@ -24,7 +24,7 @@ internal sealed class RedirectedAgendaChecks(string markup, string expected) : H
             var talk = agenda.Talks.Single();
             check(agenda.Url == Start.AbsoluteUri && handler.sentPage!.Contains(expected + "slides.pdf")
                 && talk.Url == expected + "talk" && talk.Materials.Single().Url == expected + "slides.pdf",
-                $"redirect and {markup} resolve validated links while keeping the original conference URL");
+                $"redirect resolves validated links while keeping the conference URL (base: {markup})");
         }
     }
 
