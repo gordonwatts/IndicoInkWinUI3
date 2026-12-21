@@ -678,7 +678,9 @@ internal sealed partial class Workspace : IDisposable
     private void Jump(int page)
     {
         if (page < 1 || page > pages.Count) return;
-        if (pages[page - 1].Frame.Visibility == Visibility.Collapsed)
+        // A pending filter pass can hide a jump target during an animated
+        // scroll. Reveal it before scrolling and skip intermediate pages.
+        if (FilteredBuild(page) || buildsPending)
         {
             if (pages.Any(p => p.HasPointer)) return;
             SetCurrent(page);
