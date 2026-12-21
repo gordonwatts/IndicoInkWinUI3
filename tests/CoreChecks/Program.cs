@@ -172,6 +172,7 @@ finally
     Directory.Delete(dir, true);
 }
 var handler = new RedirectHandler();
+await RedirectedAgendaChecks.Run(Check);
 var network = new Network(s => "indp_test", handler);
 using var bytes = new MemoryStream();
 await network.Read(new Uri(url, "file"), url, bytes, 100, default);

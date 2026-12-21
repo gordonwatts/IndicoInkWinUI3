@@ -22,14 +22,19 @@ public static class WebAgenda
     )
     {
         using var html = new MemoryStream();
-        await network.Read(url, null, html, 2 * 1024 * 1024, ct).ConfigureAwait(false);
+        var final = await network.Read(url, null, html, 2 * 1024 * 1024, ct).ConfigureAwait(false);
         var document = new HtmlParser().ParseDocument(Encoding.UTF8.GetString(html.ToArray()));
         foreach (var el in document.QuerySelectorAll("script,style,noscript,svg,form,template"))
             el.Remove();
-        var links = new HashSet<string> { url.AbsoluteUri };
+        // Redirects and <base> affect links, not the identity of the saved conference.
+        var basis = final;
+        if (document.QuerySelector("base[href]")?.GetAttribute("href") is string href
+            && Links.Web(href, final) is Uri declared && (!declared.IsLoopback || final.IsLoopback))
+            basis = declared;
+        var links = new HashSet<string> { url.AbsoluteUri, final.AbsoluteUri };
         foreach (var a in document.QuerySelectorAll("a[href]"))
         {
-            if (Links.Web(a.GetAttribute("href"), url) is not Uri link)
+            if (Links.Web(a.GetAttribute("href"), basis) is not Uri link)
                 continue;
             links.Add(link.AbsoluteUri);
             a.TextContent += " [" + link.AbsoluteUri + "] ";
@@ -90,6 +95,9 @@ public static class WebAgenda
             .FirstOrDefault(c => c.Str("type") == "output_text")
             .Str("text");
         var data = JsonNode.Parse(result);
+        string? Validated(string value) =>
+            value.Length > 0 && Links.Web(value, basis) is Uri uri && links.Contains(uri.AbsoluteUri)
+                ? uri.AbsoluteUri : null;
         var priorIds = previous?.Talks.Select(t => t.Id).ToHashSet() ?? [];
         var talks = new List<Talk>();
         foreach (var item in data.Children("talks"))
@@ -97,12 +105,11 @@ public static class WebAgenda
             var title = item.Str("title");
             if (title.Length == 0)
                 continue;
-            var source = item.Str("url");
-            if (!links.Contains(source))
-                source = url.AbsoluteUri;
+            var source = Validated(item.Str("url")) ?? url.AbsoluteUri;
             var materials = item.Children("materials")
-                .Where(m => links.Contains(m.Str("url")))
-                .Select(m => new Material(m.Str("title"), m.Str("url")))
+                .Select(m => (Title: m.Str("title"), Url: Validated(m.Str("url"))))
+                .Where(m => m.Url != null)
+                .Select(m => new Material(m.Title, m.Url!))
                 .ToList();
             var id = item.Str("id");
             if (!priorIds.Contains(id))

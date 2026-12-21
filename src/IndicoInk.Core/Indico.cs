@@ -227,7 +227,7 @@ public sealed class Network
 
     // Credentials are bound to the exact HTTPS origin. Redirect destinations are
     // processed from scratch so neither bearer tokens nor legacy query keys travel.
-    public async Task Read(
+    public async Task<Uri> Read(
         Uri url,
         Uri? credentialOrigin,
         Stream output,
@@ -316,7 +316,8 @@ public sealed class Network
                     .ConfigureAwait(false);
                 progress?.Invoke(total, expected);
             }
-            return;
+            // Return the final navigation URL, never the request URI with a legacy key.
+            return url;
         }
         throw new InvalidDataException("Too many download redirects.");
     }
