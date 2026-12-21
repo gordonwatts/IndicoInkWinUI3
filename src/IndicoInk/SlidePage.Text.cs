@@ -21,14 +21,14 @@ internal sealed partial class SlidePage
 
     // A pointer supplies page coordinates. Keyboard and accessibility activation
     // place the editor in the middle of the currently visible part of this page.
-    private sealed class PlacementButton : Button
+    private sealed class PlacementButton : PaperButton
     {
         private readonly SlidePage page;
         private static readonly ControlTemplate SurfaceTemplate = (ControlTemplate)
             Microsoft.UI.Xaml.Markup.XamlReader.Load(
                 """<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button"><Border Background="Transparent"/></ControlTemplate>""");
 
-        internal PlacementButton(SlidePage page)
+        internal PlacementButton(SlidePage page) : base(page)
         {
             this.page = page;
             HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -43,13 +43,6 @@ internal sealed partial class SlidePage
             };
         }
 
-        protected override void OnPointerPressed(PointerRoutedEventArgs e)
-        {
-            var point = e.GetCurrentPoint(this);
-            if (!point.IsInContact || point.Properties.IsRightButtonPressed) return;
-            e.Handled = true;
-            page.PlaceText(point.Position);
-        }
     }
 
     private string PageName => (workspace.IsReference ? "reference slide " : "page ") + Number;
@@ -68,7 +61,7 @@ internal sealed partial class SlidePage
         if (placement != null)
             placement.Visibility = workspace.Tool == "Text" ? Visibility.Visible : Visibility.Collapsed;
         foreach (var card in cards.Values)
-            card.IsHitTestVisible = workspace.Tool != "Eraser";
+            card.IsHitTestVisible = workspace.Tool is not ("Eraser" or "Pan");
     }
 
     private void ResetNotes()
@@ -158,7 +151,7 @@ internal sealed partial class SlidePage
             BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["ControlStrokeColorDefaultBrush"];
             var paper = Artwork.NotePaper(System.Drawing.ColorTranslator.FromHtml(draft.Color));
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, paper.R, paper.G, paper.B));
-            IsHitTestVisible = page.workspace.Tool != "Eraser";
+            IsHitTestVisible = page.workspace.Tool is not ("Eraser" or "Pan");
             foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
                 ColumnDefinitions.Add(new() { Width = width });
             move = Handle("Drag", "⠿", false);
@@ -279,7 +272,7 @@ internal sealed partial class SlidePage
         {
             Draft = Original!;
             Editor = null;
-            var button = new Button
+            var button = new CardButton(page)
             {
                 Content = new TextBlock { Text = Draft.Text, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Colors.Black),
                     FontSize = Math.Max(10, .019 * page.Frame.Width) },

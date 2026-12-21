@@ -28,7 +28,10 @@ internal sealed partial class SlidePage
     private bool penContact;
     private List<Sample> points = [];
     private readonly List<Edit> erased = [];
-    private Polyline? preview;
+    private Canvas? preview;
+    private Action? pendingTap;
+    private Point pressPosition;
+    private bool placing;
     private bool erasing;
     private Point? panPosition;
     internal SlidePage(Workspace w, int n, double ratio)
@@ -76,10 +79,18 @@ internal sealed partial class SlidePage
             ink.PointerReleased += Released;
             ink.PointerCaptureLost += Lost;
             ink.PointerCanceled += Lost;
+            ink.Tapped += (_, e) =>
+            {
+                if (e.PointerDeviceType == PointerDeviceType.Touch && workspace.Tool == "Eraser")
+                {
+                    EraseTap(e.GetPosition(Frame));
+                    e.Handled = true;
+                }
+            };
             hotspots = new Canvas();
             foreach (var link in workspace.LinksOn(Number))
             {
-                var button = MainWindow.Named(new Button
+                var button = MainWindow.Named(new PaperButton(this)
                 {
                     Tag = link.Area, Padding = new Thickness(0), MinHeight = 0, MinWidth = 0,
                     Background = new SolidColorBrush(Colors.Transparent),
@@ -90,7 +101,12 @@ internal sealed partial class SlidePage
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(button,
                     $"Slide{Number}Link{hotspots.Children.Count + 1}");
                 ToolTipService.SetToolTip(button, link.Url);
-                button.RightTapped += (_, e) => { button.Flyout.ShowAt(button); e.Handled = true; };
+                button.RightTapped += (_, e) =>
+                {
+                    if (e.PointerDeviceType != PointerDeviceType.Pen && workspace.Tool != "Eraser")
+                        button.Flyout.ShowAt(button);
+                    e.Handled = true;
+                };
                 hotspots.Children.Add(button);
             }
             PositionLinks();
@@ -248,7 +264,48 @@ internal sealed partial class SlidePage
         );
 
     private Mark? Hit(Point p) =>
-        marks.LastOrDefault(m => Artwork.Hit(m, p.X, p.Y, Frame.Width, Frame.Height));
+        marks.LastOrDefault(m => cards.TryGetValue(m.Id, out var card)
+            ? new Rect(Canvas.GetLeft(card), Canvas.GetTop(card), card.ActualWidth, card.ActualHeight).Contains(p)
+            : Artwork.Hit(m, p.X, p.Y, Frame.Width, Frame.Height));
+
+    private void EraseTap(Point p)
+    {
+        if (pointer == null && Hit(p) is { } hit)
+            Commit([new(Number, hit, null)]);
+    }
+
+    private static bool IsEraser(PointerPoint p) => p.PointerDeviceType == PointerDeviceType.Pen &&
+        (p.Properties.IsEraser || p.Properties.IsInverted || p.Properties.IsBarrelButtonPressed);
+
+    // Keep keyboard and automation button semantics. Pointer gestures belong to
+    // the paper until a tap is confirmed, even when they begin over a link.
+    private class PaperButton(SlidePage page) : Button
+    {
+        protected override void OnPointerPressed(PointerRoutedEventArgs e)
+        {
+            if (e.Pointer.PointerDeviceType != PointerDeviceType.Touch)
+                page.Pressed(this, e);
+        }
+
+        protected override void OnTapped(TappedRoutedEventArgs e)
+        {
+            if (e.PointerDeviceType != PointerDeviceType.Touch || page.pointer != null) return;
+            e.Handled = true;
+            var position = e.GetPosition(page.Frame);
+            if (page.workspace.Tool == "Eraser") page.EraseTap(position);
+            else if (Flyout != null) Flyout.ShowAt(this);
+            else if (page.workspace.Tool == "Text") page.PlaceText(position);
+        }
+    }
+
+    private sealed class CardButton(SlidePage page) : Button
+    {
+        protected override void OnPointerPressed(PointerRoutedEventArgs e)
+        {
+            if (IsEraser(e.GetCurrentPoint(this))) page.Pressed(this, e);
+            else base.OnPointerPressed(e);
+        }
+    }
 
     private void Pressed(object sender, PointerRoutedEventArgs e)
     {
@@ -262,21 +319,15 @@ internal sealed partial class SlidePage
         if (
             !(p.PointerDeviceType == PointerDeviceType.Pen && p.IsInContact)
             && !p.Properties.IsLeftButtonPressed
-            && !p.Properties.IsEraser
-            && !p.Properties.IsBarrelButtonPressed
+            && !IsEraser(p)
         )
             return;
+        var erase = workspace.Tool == "Eraser" || IsEraser(p);
         if (workspace.TextPage is SlidePage editing)
         {
             editing.FinishText(true);
             e.Handled = true;
-            return;
-        }
-        if (workspace.Tool == "Text")
-        {
-            PlaceText(p.Position);
-            e.Handled = true;
-            return;
+            if (!erase) return;
         }
         penContact = p.PointerDeviceType == PointerDeviceType.Pen;
         if (penContact)
@@ -288,11 +339,14 @@ internal sealed partial class SlidePage
         }
         pointer = e.Pointer.PointerId;
         e.Handled = true;
-        erasing =
-            workspace.Tool == "Eraser"
-            || p.Properties.IsEraser
-            || p.Properties.IsInverted
-            || p.Properties.IsBarrelButtonPressed;
+        erasing = erase;
+        pressPosition = e.GetCurrentPoint(null).Position;
+        placing = !erase && workspace.Tool == "Text";
+        if (!erase && sender is Button { Flyout: { } menu } button)
+            pendingTap = () => menu.ShowAt(button);
+        else if (placing)
+            pendingTap = () => PlaceText(p.Position);
+        if (placing) return;
         if (!erasing && workspace.Tool == "Pan")
         {
             panPosition = e.GetCurrentPoint(null).Position;
@@ -305,14 +359,7 @@ internal sealed partial class SlidePage
             return;
         }
         points = [SampleOf(p)];
-        preview = new Polyline
-        {
-            Stroke = Brush(workspace.Color),
-            StrokeThickness = Math.Max(1, workspace.Thickness * Frame.Width / 1000),
-            StrokeLineJoin = PenLineJoin.Round,
-            IsHitTestVisible = false,
-        };
-        preview.Points.Add(p.Position);
+        preview = new Canvas { IsHitTestVisible = false };
         ink.Children.Add(preview);
     }
 
@@ -332,6 +379,18 @@ internal sealed partial class SlidePage
             return;
         var p = e.GetCurrentPoint(ink);
         e.Handled = true;
+        if (pendingTap != null)
+        {
+            // Measure in viewport pixels so zoom does not change drag sensitivity.
+            foreach (var sample in e.GetIntermediatePoints(null))
+            {
+                var dx = sample.Position.X - pressPosition.X;
+                var dy = sample.Position.Y - pressPosition.Y;
+                if (dx * dx + dy * dy > 16) { pendingTap = null; break; }
+            }
+            if (pendingTap != null) return;
+        }
+        if (placing) return;
         if (panPosition is Point last)
         {
             var next = e.GetCurrentPoint(null).Position;
@@ -339,6 +398,7 @@ internal sealed partial class SlidePage
             panPosition = next;
             return;
         }
+        int start = points.Count - 1;
         foreach (var q in e.GetIntermediatePoints(ink).Reverse())
         {
             if (erasing)
@@ -350,7 +410,16 @@ internal sealed partial class SlidePage
             if (points.Count > 0 && s.X == points[^1].X && s.Y == points[^1].Y)
                 continue;
             points.Add(s);
-            preview?.Points.Add(q.Position);
+        }
+        // Only outline the new batch of samples. Reuse the saved stroke's
+        // pressure curve without rebuilding a long stroke on every pointer move.
+        if (preview != null && points.Count > start + 1)
+        {
+            var mark = new Mark("", workspace.Color, workspace.Thickness, points.GetRange(start, points.Count - start));
+            var segment = new Polygon { Fill = Brush(mark.Color), FillRule = FillRule.Nonzero };
+            foreach (var pt in Artwork.Outline(mark, (float)Frame.Width, (float)Frame.Height))
+                segment.Points.Add(new(pt.X, pt.Y));
+            preview.Children.Add(segment);
         }
     }
 
@@ -366,8 +435,10 @@ internal sealed partial class SlidePage
             return;
         e.Handled = true;
         Moved(sender, e);
+        var tap = pendingTap;
         Finish();
         ink?.ReleasePointerCapture(e.Pointer);
+        tap?.Invoke();
     }
 
     private void EndPenContact()
@@ -381,6 +452,9 @@ internal sealed partial class SlidePage
     {
         pointer = null;
         EndPenContact();
+        placing = false;
+        if (pendingTap != null) points.Clear();
+        pendingTap = null;
         if (panPosition != null)
         {
             panPosition = null;

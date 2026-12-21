@@ -279,7 +279,12 @@ internal sealed partial class Workspace : IDisposable
         {
             var button = Named(new ToggleButton { Content = name, IsChecked = name == Tool },
                 referenceStart.HasValue ? "Reference " + name : name);
-            ToolTipService.SetToolTip(button, name == "Text" ? "Text (Ctrl+T) · Click the page to type" : name);
+            ToolTipService.SetToolTip(button, name switch
+            {
+                "Pen" => "Draw with pen or mouse · Swipe to scroll, pinch to zoom",
+                "Text" => "Text (Ctrl+T) · Tap to type, swipe to scroll",
+                _ => name
+            });
             button.Click += (_, _) => SelectTool(name);
             toolButtons.Add(name, button);
             tools.Children.Add(button);
