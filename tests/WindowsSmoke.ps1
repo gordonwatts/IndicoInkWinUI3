@@ -399,7 +399,28 @@ try {
         Invoke-Control 'Undo'
         Invoke-Control 'Undo'
         if((Find-Control 'Undo').Current.IsEnabled){throw 'The gestures created extra ink or history entries.'}
-        Write-Output 'PASS pointer placement, focus, resize, blur, move in Pen and no stray ink.'
+        Invoke-Control 'Text'
+        $viewport=Find-Control 'SlideRoll' -ById
+        $scroll=$viewport.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        $page=Find-Control 'SlidePage1' -ById
+        for($i=0;$i -lt 15 -and $page.Current.BoundingRectangle.Bottom -gt $viewport.Current.BoundingRectangle.Bottom-8;$i++){
+            $scroll.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,[System.Windows.Automation.ScrollAmount]::SmallIncrement)
+            Start-Sleep -Milliseconds 120
+        }
+        $paper=$page.Current.BoundingRectangle
+        [SmokePointer]::Click($proc.MainWindowHandle,[int]($paper.Right-18),[int]($paper.Bottom-18))
+        $editor=Find-Control 'Note text on page 1'
+        $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue(("Long line near the corner`r`n"*70)+'End')
+        Start-Sleep -Milliseconds 300
+        $paper=$page.Current.BoundingRectangle
+        foreach($label in 'Note text','Done note','Cancel note','Resize note'){
+            $bounds=(Find-Control "$label on page 1").Current.BoundingRectangle
+            if($bounds.IsEmpty -or $bounds.Right -gt $paper.Right+2 -or $bounds.Bottom -gt $paper.Bottom+2 -or
+                $bounds.Left -lt $paper.Left-2 -or $bounds.Top -lt $paper.Top-2){throw "$label outside paper at lower right."}
+        }
+        Invoke-Control 'Cancel note on page 1'
+        if((Find-Control 'Undo').Current.IsEnabled){throw 'Cancelling an oversized note created a history entry.'}
+        Write-Output 'PASS edge placement, oversized editor controls, cancel, resize, blur, move in Pen and no stray ink.'
         return
     }
     if($BrowserLink){
