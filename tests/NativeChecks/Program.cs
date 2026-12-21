@@ -51,6 +51,48 @@ internal static class Program
         }
     }
 
+    private static async Task CheckOptionalPdf(string temp, Library db, byte[] data, Windows.Data.Pdf.PdfDocument rendered)
+    {
+        var material = new Material("Reference", "https://indico.example/reference.pdf");
+        var book = new Book("https://indico.example/event/9", "t", material.Url);
+        var slides = new Slides(db, new Network(_ => null, new Payload(data)));
+        // Seed damaged bytes directly, before the native loader maps the cached file.
+        var hash = await Library.PdfHash(Path.Combine(AppContext.BaseDirectory, "multi-page.pdf"), default);
+        var partial = Path.Combine(temp, "truncated.pdf");
+        await File.WriteAllBytesAsync(partial, data[..12]);
+        db.BindCachedBook(book, partial, hash);
+        var path = db.CachePath(book);
+        var exact = book with { Version = hash };
+        var notebook = db.Open(book with { Deck = Book.Notebook });
+        db.Change(notebook, [new(1, null, new("entry", "#111111", 1, [new(.5f, .5f)], "Kept"))]);
+        db.SetSlideLink(notebook, 1, new(book.Deck, exact.Version!, 2));
+        if (await Slides.TryOpenReference(path) != null || db.Marks(notebook, 1).Single().Text != "Kept")
+            throw new Exception("Truncated reference blocked the notebook.");
+        using (var broken = new PdfLinks())
+            if (broken.Open(path) || broken.Page(1).Count != 0)
+                throw new Exception("Broken link reader did not degrade gracefully.");
+
+        var changed = new Slides(db, new Network(_ => null, new Payload([.. data, 10])));
+        try
+        {
+            await changed.RepairReference(exact, material, default);
+            throw new Exception("Accepted a different PDF for a versioned reference.");
+        }
+        catch (InvalidDataException) { }
+        if (new FileInfo(path).Length != 12) throw new Exception("Failed recovery changed the cache.");
+        await slides.RepairReference(exact, material, default);
+        if (await Slides.TryOpenReference(path) == null || db.SlideLink(notebook, 1)?.Version != exact.Version)
+            throw new Exception("Original reference was not recovered.");
+
+        using var links = new PdfLinks();
+        if (!links.Open(path) || links.Page(99).Count != 0 || !links.PageFailed)
+            throw new Exception("Page extraction failure was not reported.");
+        using var image = await Slides.Render(rendered, 1, 400);
+        _ = links.Page(1);
+        if (links.PageFailed || image.Size == 0) throw new Exception("Later pages must still render and parse.");
+        Console.WriteLine("PASS corrupt reference recovery, preserved notebook and optional link failures.");
+    }
+
     private static async Task Run(string temp, string? ppt)
     {
         var data = await File.ReadAllBytesAsync(
@@ -68,6 +110,7 @@ internal static class Program
         var doc = await Slides.Open(file);
         if (doc.PageCount != 3)
             throw new InvalidDataException("Expected three native PDF pages.");
+        await CheckOptionalPdf(temp, db, data, doc);
         var again = await slides.Fetch(b, mat, default);
         if (fetch.Requests != 1 || again != file)
             throw new Exception("Offline cache miss.");

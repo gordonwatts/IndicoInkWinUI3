@@ -4,9 +4,11 @@
 <RuntimeIdentifier>win-x64</RuntimeIdentifier>
 </PropertyGroup>
 <ItemGroup>
+<PackageReference Include="PdfPig" Version="0.1.16" />
 <ProjectReference Include="../../src/IndicoInk.Core/IndicoInk.Core.csproj"/>
 <FrameworkReference Include="Microsoft.WindowsDesktop.App"/>
 <Compile Include="../../src/IndicoInk/Slides.cs" Link="Slides.cs"/>
+<Compile Include="../../src/IndicoInk/PdfLinks.cs" Link="PdfLinks.cs"/>
 <Compile Include="../../src/IndicoInk/Artwork.cs" Link="Artwork.cs"/>
 <Content Include="../Fixtures/multi-page.pdf" CopyToOutputDirectory="PreserveNewest" Link="multi-page.pdf"/>
 </ItemGroup>
