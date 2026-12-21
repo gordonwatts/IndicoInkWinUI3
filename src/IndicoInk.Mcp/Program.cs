@@ -9,8 +9,7 @@ using Windows.Data.Pdf;
 
 var folder = Environment.GetEnvironmentVariable("INDICOINK_NATIVE_DATA")
     ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IndicoInk.Native");
-var exports = Environment.GetEnvironmentVariable("INDICOINK_EXPORTS") ?? Path.Combine(folder, "Exports");
-var tools = new LibraryTools(folder, exports, new Network(Credentials.Read));
+var tools = new LibraryTools(folder, new Network(Credentials.Read));
 var options = new McpServerOptions
 {
     ServerInfo = new() { Name = "IndicoInk", Version = "1.0" },
@@ -25,7 +24,7 @@ var options = new McpServerOptions
 await using var server = McpServer.Create(new StdioServerTransport(options), options);
 await server.RunAsync();
 
-public sealed class LibraryTools(string folder, string exports, Network network)
+public sealed class LibraryTools(string folder, Network network)
 {
     [Description("List saved conferences and their URLs in the local IndicoInk library.")]
     public string ListConferences()
@@ -93,16 +92,27 @@ public sealed class LibraryTools(string folder, string exports, Network network)
     }
 
     [Description("Export saved annotations for a conference URL and optional talk ID. Returns the absolute Markdown path. Open the linked local PNGs to inspect annotated slides and notebook pages directly. No transcription.")]
-    public async Task<string> ExportNotes(string url, CancellationToken ct, string? talkId = null)
+    public async Task<string> ExportNotes(string url,
+        [Description("Absolute path to a new .md file in an existing local folder. A sibling folder holds the PNGs.")]
+        string markdownPath, CancellationToken ct, string? talkId = null)
     {
+        if (string.IsNullOrWhiteSpace(markdownPath) || !Path.IsPathFullyQualified(markdownPath)
+            || markdownPath[1] != ':' || markdownPath.AsSpan(2).Contains(':')
+            || !string.Equals(Path.GetExtension(markdownPath), ".md", StringComparison.OrdinalIgnoreCase))
+            throw new McpException("Specify an absolute local path to a new .md file.");
+        var path = Path.GetFullPath(markdownPath);
+        var parent = Path.GetDirectoryName(path)!;
+        if (!Directory.Exists(parent) || File.Exists(path) || Directory.Exists(path))
+            throw new McpException("Choose an unused Markdown filename in an existing folder.");
         using var db = new Library(folder);
         var (conference, pages) = db.ReadSnapshot(() => Capture(db, url, talkId));
-        var dir = Path.GetFullPath(Path.Combine(exports, Guid.NewGuid().ToString("N")));
+        var images = $"indicoink-{Guid.NewGuid():N}";
+        var dir = Path.Combine(parent, images);
         Directory.CreateDirectory(dir);
-        var path = Path.Combine(dir, "notes.md");
+        var temporary = Path.Combine(dir, "notes.tmp");
         try
         {
-            await using var output = new StreamWriter(path);
+            using var output = new StringWriter();
             await output.WriteLineAsync($"# {Heading(conference.Title)}\n\n{Heading(url)}\n");
             Talk? previous = null;
             string? source = null;
@@ -132,8 +142,10 @@ public sealed class LibraryTools(string folder, string exports, Network network)
                 await output.WriteLineAsync($"### {label}\n");
                 if (page.Reference is int number)
                     await output.WriteLineAsync($"Reference slide: {number}\n");
-                await output.WriteLineAsync($"![{label}]({image})\n");
+                await output.WriteLineAsync($"![{label}]({images}/{image})\n");
             }
+            await File.WriteAllTextAsync(temporary, output.ToString(), ct);
+            File.Move(temporary, path);
             return path;
         }
         catch

@@ -15,7 +15,7 @@ try
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
     var ct = timeout.Token;
     const string url = "https://indico.example/event/9";
-    var server = new LibraryTools(root, root, new Network(_ => null, new Fixture()));
+    var server = new LibraryTools(root, new Network(_ => null, new Fixture()));
     await server.AddConference(url + "/", ct);
     using var desktop = new Library(root);
     var conference = desktop.Get(url)!;
@@ -34,7 +34,6 @@ try
         EnvironmentVariables = new Dictionary<string, string?>
         {
             ["INDICOINK_NATIVE_DATA"] = root,
-            ["INDICOINK_EXPORTS"] = Path.Combine(root, "output"),
         },
     }), cancellationToken: ct);
     Check((await client.ListToolsAsync(cancellationToken: ct)).Count == 4, "Tool discovery failed");
@@ -52,13 +51,27 @@ try
     desktop.Change(desktop.Open(book with { Deck = Book.Notebook }), [new(2, null, mark)]);
     var talks = await Call("list_talks", new() { ["url"] = url, ["annotatedOnly"] = true });
     Check(talks.Contains("Opening") && !talks.Contains("Closing"), "Annotated filter failed");
-    var path = await Call("export_notes", new() { ["url"] = url, ["talkId"] = "1" });
+    var export = (await client.ListToolsAsync(cancellationToken: ct)).Single(t => t.Name == "export_notes");
+    Check(export.JsonSchema.GetProperty("required").EnumerateArray().Any(p => p.GetString() == "markdownPath"),
+        "Export destination must be required");
+    var requested = Path.Combine(root, "notes with spaces.md");
+    var path = await Call("export_notes", new() { ["url"] = url, ["talkId"] = "1", ["markdownPath"] = requested });
+    Check(path == requested, "Wrong export path");
     var markdown = File.ReadAllText(path);
+    foreach (var invalid in new[] { "", "relative.md", requested, Path.Combine(root, "notes.exe") })
+    {
+        var rejected = await client.CallToolAsync("export_notes", new Dictionary<string, object?>
+            { ["url"] = url, ["markdownPath"] = invalid }, cancellationToken: ct);
+        Check(rejected.IsError == true, "Invalid or occupied export path accepted");
+    }
+    Check(File.ReadAllText(path) == markdown && Directory.GetDirectories(root, "indicoink-*").Length == 1,
+        "Rejected export left files or replaced notes");
     Check(markdown.Contains("Slide 1") && markdown.Contains("Note page 2"), "Missing notes");
     foreach (var file in new[] { "page-0001.png", "page-0002.png" })
     {
-        Check(markdown.Contains($"({file})"), "Missing image link");
-        using var image = new Bitmap(Path.Combine(Path.GetDirectoryName(path)!, file));
+        var images = Directory.GetDirectories(root, "indicoink-*").Single();
+        Check(markdown.Contains($"({Path.GetFileName(images)}/{file})"), "Missing image link");
+        using var image = new Bitmap(Path.Combine(images, file));
         var pixel = image.GetPixel(image.Width / 2, image.Height / 2);
         Check(pixel.R > 200 && pixel.G < 40, "Missing red ink");
     }
@@ -70,7 +83,7 @@ try
     File.AppendAllText(replacement, "\n% revised\n");
     desktop.BindCachedBook(book, replacement, await Library.PdfHash(replacement, ct));
     File.Delete(desktop.CachePath(book));
-    var prior = await Call("export_notes", new() { ["url"] = url });
+    var prior = await Call("export_notes", new() { ["url"] = url, ["markdownPath"] = Path.Combine(root, "prior.md") });
     Check(File.ReadAllText(prior).Contains("Slide 1"), "Missing original annotated version");
     Console.WriteLine("PASS MCP discovery, import, duplicate handling, live reads, versioned slide and notebook export.");
 }

@@ -815,7 +815,7 @@ public sealed partial class MainWindow
             SavePrefs();
         };
         local.Children.Add(logging);
-        var p = Column(Surface(local, 12), SyncSettings());
+        var p = Column(Surface(local, 12), SyncSettings(), McpSettings());
         var palette = Tools();
         for (var i = 0; i < Prefs.Colors.Length; i++)
         {
