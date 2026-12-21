@@ -42,7 +42,6 @@ internal sealed partial class SlidePage
                 page.PlaceText(new Point(viewport.X + viewport.Width / 2, viewport.Y + viewport.Height / 2));
             };
         }
-
     }
 
     private string PageName => (workspace.IsReference ? "reference slide " : "page ") + Number;
@@ -56,12 +55,14 @@ internal sealed partial class SlidePage
         UpdateTool();
     }
 
+    private bool CanEditCard => workspace.Tool is "Pen" or "Text";
+
     internal void UpdateTool()
     {
         if (placement != null)
             placement.Visibility = workspace.Tool == "Text" ? Visibility.Visible : Visibility.Collapsed;
         foreach (var card in cards.Values)
-            card.IsHitTestVisible = workspace.Tool is not ("Eraser" or "Pan");
+            card.IsHitTestVisible = CanEditCard;
     }
 
     private void ResetNotes()
@@ -78,7 +79,7 @@ internal sealed partial class SlidePage
 
     private NoteCard AddCard(Mark mark)
     {
-        var card = new NoteCard(this, mark, mark);
+        var card = new NoteCard(this, mark, mark) { IsHitTestVisible = CanEditCard };
         cards.Add(mark.Id, card);
         notes!.Children.Add(card);
         card.ShowText();
@@ -151,7 +152,7 @@ internal sealed partial class SlidePage
             BorderBrush = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["ControlStrokeColorDefaultBrush"];
             var paper = Artwork.NotePaper(System.Drawing.ColorTranslator.FromHtml(draft.Color));
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, paper.R, paper.G, paper.B));
-            IsHitTestVisible = page.workspace.Tool is not ("Eraser" or "Pan");
+            IsHitTestVisible = page.workspace.Tool != "Eraser";
             foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
                 ColumnDefinitions.Add(new() { Width = width });
             move = Handle("Drag", "⠿", false);
