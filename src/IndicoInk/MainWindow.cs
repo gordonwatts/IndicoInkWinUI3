@@ -134,8 +134,7 @@ public sealed partial class MainWindow : Window
         leaveFullscreen.VerticalAlignment = VerticalAlignment.Top;
         leaveFullscreen.Visibility = Visibility.Collapsed;
         reader.Children.Add(leaveFullscreen);
-        Grid.SetRow(feedback, 1);
-        shell.Children.Add(feedback);
+        ConfigureSyncFooter();
         Grid.SetRowSpan(activity, 2);
         shell.Children.Add(activity);
         cancel.Click += (_, _) =>
@@ -170,6 +169,12 @@ public sealed partial class MainWindow : Window
             else nav.MenuItems.Add(item);
         }
         root.Style = UiStyle("PageSurface");
+        // Minimal mode overlays the pane toggle on the content. Compact and
+        // expanded modes already reserve space for it in the navigation rail.
+        void PositionTitle() => title.Margin = nav.DisplayMode == NavigationViewDisplayMode.Minimal
+            ? new Thickness(48, 0, 0, 0) : new Thickness(0);
+        nav.DisplayModeChanged += (_, _) => PositionTitle();
+        nav.Loaded += (_, _) => PositionTitle();
         nav.Content = root;
         Content = shell;
         nav.ItemInvoked += (_, e) =>
@@ -544,6 +549,40 @@ public sealed partial class MainWindow : Window
         };
     }
 
+    private static Grid LibraryScroll(ScrollViewer view)
+    {
+        view.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
+        var bar = new Microsoft.UI.Xaml.Controls.Primitives.ScrollBar
+        {
+            Orientation = Orientation.Vertical,
+            IndicatorMode = Microsoft.UI.Xaml.Controls.Primitives.ScrollingIndicatorMode.MouseIndicator,
+            Width = 24,
+            SmallChange = 48,
+            Visibility = Visibility.Collapsed,
+        };
+        Named(bar, "Scroll conferences");
+        var layout = new Grid { ColumnSpacing = 4 };
+        layout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+        layout.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+        layout.Children.Add(view);
+        Grid.SetColumn(bar, 1);
+        layout.Children.Add(bar);
+
+        // ScrollViewer remains responsible for wheel, keyboard and touch panning.
+        // Only user scroll events from the dedicated track drive ChangeView.
+        void UpdateTrack()
+        {
+            bar.Maximum = view.ScrollableHeight;
+            bar.ViewportSize = bar.LargeChange = view.ViewportHeight;
+            bar.Value = view.VerticalOffset;
+            bar.Visibility = bar.Maximum > 0 ? Visibility.Visible : Visibility.Collapsed;
+        }
+        view.LayoutUpdated += (_, _) => UpdateTrack();
+        view.ViewChanged += (_, _) => bar.Value = view.VerticalOffset;
+        bar.Scroll += (_, e) => view.ChangeView(null, e.NewValue, null, true);
+        return layout;
+    }
+
     private FrameworkElement LibraryPage()
     {
         var input = new TextBox
@@ -577,7 +616,7 @@ public sealed partial class MainWindow : Window
         libraryMessage = Label("Loading conferences…");
         var cards = new Grid();
         libraryScroll = Scroll(libraryCards);
-        cards.Children.Add(libraryScroll);
+        cards.Children.Add(LibraryScroll(libraryScroll));
         cards.Children.Add(libraryMessage);
         RefreshLibraryCards();
         return Sections(intro, cards);
