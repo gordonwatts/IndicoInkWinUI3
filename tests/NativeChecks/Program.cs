@@ -106,6 +106,18 @@ internal static class Program
                 throw new Exception("Both lines should be legible on the dark slide.");
         }
         Console.WriteLine("PASS exported multiline note contrast and placement at the page edge.");
+        using (var page = new Bitmap(400, 200))
+        {
+            var first = "First\n\n```\n" + string.Concat(Enumerable.Repeat("literal [link](url)\n", 100)) + "Last";
+            var second = first + " <more>";
+            var overflow = new List<string>();
+            var mark = new Mark("a", "#222222", 1, [new(.8f, .95f)], first, .3f);
+            Artwork.ExportPng(page, [mark, mark with { Id = "b", Text = "Fits" }, mark with { Id = "c", Text = second }], 400, overflow);
+            if (!overflow.SequenceEqual([first, second]) || Artwork.FullNotes([]) != "" ||
+                Artwork.FullNotes(overflow) != $"\n**Full note**\n\n````\n{first}\n````\n\n**Full note**\n\n````\n{second}\n````\n")
+                throw new Exception("Oversized notes must be included in full with literal line breaks and markup.");
+            Console.WriteLine("PASS only oversized cards are included as full text in reading order.");
+        }
         using (var sheet = new Bitmap(400, 200))
         using (var gfx = Graphics.FromImage(sheet))
         {

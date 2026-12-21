@@ -137,12 +137,13 @@ public sealed class LibraryTools(string folder, Network network)
                 using var input = stream?.AsStreamForRead();
                 using var slide = input == null ? null : new Bitmap(input);
                 var image = $"page-{++index:D4}.png";
-                await File.WriteAllBytesAsync(Path.Combine(dir, image), Artwork.ExportPng(slide, page.Marks, 1600), ct);
+                var overflow = new List<string>();
+                await File.WriteAllBytesAsync(Path.Combine(dir, image), Artwork.ExportPng(slide, page.Marks, 1600, overflow), ct);
                 var label = (pdf == null ? "Note page " : "Slide ") + page.Number;
                 await output.WriteLineAsync($"### {label}\n");
                 if (page.Reference is int number)
                     await output.WriteLineAsync($"Reference slide: {number}\n");
-                await output.WriteLineAsync($"![{label}]({images}/{image})\n");
+                await output.WriteLineAsync($"![{label}]({images}/{image})\n{Artwork.FullNotes(overflow)}");
             }
             await File.WriteAllTextAsync(temporary, output.ToString(), ct);
             File.Move(temporary, path);

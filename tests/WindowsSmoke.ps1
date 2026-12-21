@@ -586,11 +586,14 @@ try {
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Edited note`r`nwith a second line")
         if($editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -notmatch 'with a second line'){throw 'The inline editor lost the second line.'}
         Capture-Review 'inline-text-edit'
-        (Find-Control 'Pen').SetFocus()
+        Invoke-Control 'Done note on page 1'
         Invoke-Control 'Undo'
         Invoke-Control 'Redo'
         $null=Find-Control 'Slide 1, annotated'
         Invoke-Control 'Show only annotated slides'
+        Invoke-Control "Edited note`nwith a second line"
+        Invoke-Control 'Cancel note on page 1'
+        Invoke-Control "Edited note`nwith a second line"
         Invoke-Control 'Delete note on page 1'
         $null=Find-Control 'No annotated slides yet.'
         Invoke-Control 'Undo'
