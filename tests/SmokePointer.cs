@@ -45,6 +45,9 @@ public static class SmokePointer
     [DllImport("user32")]
     public static extern bool PrintWindow(IntPtr window, IntPtr device, uint flags);
 
+    [DllImport("user32")]
+    public static extern uint GetDpiForWindow(IntPtr window);
+
     public static void Resize(IntPtr window, int width, int height)
     {
         // Resize this test window in place without activating it or changing z-order.

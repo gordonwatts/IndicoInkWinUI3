@@ -104,16 +104,21 @@ function Capture-Review([string]$file){
     finally {$bitmap.Dispose()}
 }
 function Set-TestSize($w,$h){
-    [SmokePointer]::Resize($proc.MainWindowHandle,$w,$h)
+    # Use the same logical layout widths across Windows display scales.
+    $scale=[SmokePointer]::GetDpiForWindow($proc.MainWindowHandle)/96.0
+    [SmokePointer]::Resize($proc.MainWindowHandle,[int]($w*$scale),[int]($h*$scale))
     Start-Sleep -Milliseconds 450
 }
 function Assert-Visible($name){
-    $el=Find-Control $name
-    $r=$el.Current.BoundingRectangle
-    $window=$win.Current.BoundingRectangle
-    if($el.Current.IsOffscreen -or $r.Width -lt 1 -or $r.Left -lt $window.Left -or $r.Right -gt $window.Right+1){
-        throw "$name is outside the visible test window ($r inside $window)."
+    # UI Automation can expose a new control before the next layout pass.
+    for($i=0;$i -lt 25;$i++){
+        $el=Find-Control $name
+        $r=$el.Current.BoundingRectangle
+        $window=$win.Current.BoundingRectangle
+        if(!$el.Current.IsOffscreen -and $r.Width -ge 1 -and $r.Left -ge $window.Left -and $r.Right -le $window.Right+1){return}
+        Start-Sleep -Milliseconds 100
     }
+    throw "$name is outside the visible test window ($r inside $window)."
 }
 function Open-Deck {
     Invoke-Control 'Open agenda for Native test conference'
@@ -480,7 +485,6 @@ try {
     Invoke-Control 'Bookmark Tracking workshop'
     $null=Find-Control 'Remove bookmark for Tracking workshop'
     Set-TestSize 740 800
-    Assert-Visible 'Actions for Open data for the next run'
     $star=(Find-Control 'Remove bookmark for Tracking workshop').Current.BoundingRectangle
     $notebookButton=(Find-Control 'Open notebook for Tracking workshop').Current.BoundingRectangle
     $more=(Find-Control 'Actions for Tracking workshop').Current.BoundingRectangle
@@ -489,6 +493,17 @@ try {
     }
     Assert-Visible 'Computing  ·  Hall A'
     Assert-Visible '10:00–11:00'
+    # Compact mode stacks parallel sessions vertically. Scroll the later
+    # session into view before checking that its actions fit horizontally.
+    $timeline=(Find-Control 'DaySchedule' -ById).GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+    $later=Find-Control 'Actions for Open data for the next run'
+    for($i=0;$i -lt 20 -and $timeline.Current.VerticallyScrollable -and
+        ($later.Current.IsOffscreen -or $later.Current.BoundingRectangle.IsEmpty);$i++){
+        $timeline.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,[System.Windows.Automation.ScrollAmount]::SmallIncrement)
+        Start-Sleep -Milliseconds 100
+    }
+    Assert-Visible 'Actions for Open data for the next run'
+    if($timeline.Current.VerticallyScrollable){$timeline.SetScrollPercent(-1,0)}
     Capture-Review 'conference-compact'
     Invoke-Control 'Bookmarks'
     $null=Find-Control 'Tracking workshop'
