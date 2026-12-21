@@ -583,31 +583,57 @@ public sealed partial class MainWindow : Window
         return layout;
     }
 
+    private string addressDraft = "";
+
     private FrameworkElement LibraryPage()
     {
         var input = new TextBox
         {
             PlaceholderText = "Conference or agenda URL",
-            MinWidth = 220,
+            Text = addressDraft,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
-        var open = Btn("Open event", () => OpenAddress(input.Text));
+        var hint = Caption("Enter an HTTPS address or a local loopback URL without embedded credentials.");
+        void Submit()
+        {
+            if (Links.Web(input.Text.Trim()) != null)
+                OpenAddress(input.Text);
+        }
+        var open = Btn("Open event", Submit);
         input.KeyDown += (_, e) =>
         {
-            if (e.Key == VirtualKey.Enter)
-                OpenAddress(input.Text);
+            if (e.Key != VirtualKey.Enter) return;
+            e.Handled = true;
+            Submit();
         };
         Named(input, "Conference or agenda URL");
-        void Validate() => open.IsEnabled = Links.Web(input.Text.Trim()) != null;
+        void Validate()
+        {
+            addressDraft = input.Text;
+            open.IsEnabled = Links.Web(addressDraft.Trim()) != null;
+            hint.Visibility = open.IsEnabled || addressDraft.Length == 0
+                ? Visibility.Collapsed : Visibility.Visible;
+        }
         input.TextChanged += (_, _) => Validate();
         Validate();
-        var address = new Grid { ColumnSpacing = 6 };
+        var address = new Grid { ColumnSpacing = 6, RowSpacing = 4 };
+        address.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        address.RowDefinitions.Add(new() { Height = GridLength.Auto });
         address.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         address.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
         address.Children.Add(input);
         Grid.SetColumn(open, 1);
         address.Children.Add(open);
-        var intro = Column(address, Label("Recently opened", 18));
+        void ArrangeAddress()
+        {
+            bool wrap = address.ActualWidth < 220 + address.ColumnSpacing + open.ActualWidth;
+            Grid.SetColumn(open, wrap ? 0 : 1);
+            Grid.SetRow(open, wrap ? 1 : 0);
+            open.HorizontalAlignment = HorizontalAlignment.Left;
+        }
+        address.SizeChanged += (_, _) => ArrangeAddress();
+        open.SizeChanged += (_, _) => ArrangeAddress();
+        var intro = Column(address, hint, Label("Recently opened", 18));
         libraryCards = new ItemsRepeater
         {
             ItemTemplate = new ConferenceCardFactory(BuildLibraryCard),
