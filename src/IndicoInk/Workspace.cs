@@ -55,6 +55,7 @@ internal sealed partial class Workspace : IDisposable
     private readonly TextBlock count = Label("");
     private readonly Dictionary<string, ToggleButton> toolButtons = [];
     private Flyout? toolFlyout;
+    private DropDownButton? referenceTools;
     internal SlidePage? TextPage { get; set; }
     private readonly HashSet<int> annotated;
     private readonly ListView pageList = new()
@@ -193,10 +194,12 @@ internal sealed partial class Workspace : IDisposable
             foreach (var (size, preset) in presets) preset.IsChecked = size == Thickness;
             for (int i = 0; i < palette.Items.Count; i++)
                 ((ToggleMenuFlyoutItem)palette.Items[i]).IsChecked = i == Host.Prefs.ColorIndex;
-            if (displayedFilter != Host.Prefs.AnnotatedOnly)
+            bool filter = Book.IsNotebook ? Host.Prefs.NotebookListAnnotatedOnly : Host.Prefs.AnnotatedOnly;
+            if (displayedFilter != filter)
             {
-                displayedFilter = onlyMarked.IsChecked = Host.Prefs.AnnotatedOnly;
+                displayedFilter = onlyMarked.IsChecked = filter;
                 SyncNavigator(true);
+                updatePageLabel?.Invoke();
                 if (pageMenu.IsOpen) ListPages();
             }
         };
@@ -262,9 +265,13 @@ internal sealed partial class Workspace : IDisposable
         }
         onlyMarked.Click += (_, _) =>
         {
-            Host.Prefs = Host.Prefs with { AnnotatedOnly = onlyMarked.IsChecked == true };
+            var enabled = onlyMarked.IsChecked == true;
+            Host.Prefs = Book.IsNotebook
+                ? Host.Prefs with { NotebookListAnnotatedOnly = enabled }
+                : Host.Prefs with { AnnotatedOnly = enabled };
             Host.SavePrefs();
         };
+        if (IsReference) onlyMarked.Content = "Annotated slides only (list and arrows)";
         if (Book.IsNotebook || IsReference) navigation.Children.Add(onlyMarked);
         navigation.Children.Add(Named(pageList, "Page navigator"));
         pageMenu.Content = navigation;
@@ -287,8 +294,9 @@ internal sealed partial class Workspace : IDisposable
         tools.Spacing = 2;
         var pens = Row(colors, width);
         var edits = Row(undo, redo);
-        var paging = Row(IconButton(Symbol.Back, referenceStart == null ? "Previous page" : "Previous reference slide", () => Step(-1)), navigate,
-            IconButton(Symbol.Forward, referenceStart == null ? "Next page" : "Next reference slide", () => Step(1)));
+        var previous = IconButton(Symbol.Back, IsReference ? "Previous reference slide" : "Previous page", () => Step(-1));
+        var next = IconButton(Symbol.Forward, IsReference ? "Next reference slide" : "Next page", () => Step(1));
+        var paging = Row(previous, navigate, next);
         var zoom = Row(IconButton(Symbol.ZoomOut, "Zoom out", () => Zoom(scroll.ZoomFactor / 1.25f)),
             Named(zoomLabel, "Zoom level"), IconButton(Symbol.ZoomIn, "Zoom in", () => Zoom(scroll.ZoomFactor * 1.25f)),
             Btn("Fit", () => Zoom(1)));
@@ -296,13 +304,18 @@ internal sealed partial class Workspace : IDisposable
         var bar = Tools();
         if (referenceStart != null)
         {
-            var referenceTools = new DropDownButton
+            referenceTools = new DropDownButton
             {
-                Content = new SymbolIcon(Symbol.Edit),
+                Content = Tool,
                 Flyout = toolFlyout = new Flyout { Content = Column(tools, pens, edits, zoom) }
             };
-            bar.Children.Add(Label(Book.Version is { Length: >= 10 } hash
-                ? $"Reference slides · {hash[..10]}" : "Reference slides", 16));
+            var title = Label(material?.Title ?? "Reference slides", 15);
+            title.MaxWidth = 220;
+            title.MaxLines = 1;
+            title.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTipService.SetToolTip(title, title.Text);
+            bar.Children.Add(Column(title, Caption(Book.Version is { Length: >= 10 } hash
+                ? $"Reference · {hash[..10]}" : "Reference")));
             bar.Children.Add(Named(referenceTools, "Reference slide tools"));
             bar.Children.Add(paging);
         }
@@ -310,7 +323,14 @@ internal sealed partial class Workspace : IDisposable
             foreach (var group in new[] { tools, pens, edits, paging, zoom }) bar.Children.Add(group);
         else
             foreach (var group in new[] { edits, paging, zoom }) bar.Children.Add(group);
-        void PageLabel() => navigate.Content = $"{(Book.IsNotebook ? "Page" : referenceStart == null ? "Slide" : "Reference")} {current} / {pages.Count}";
+        void PageLabel()
+        {
+            var label = $"{(Book.IsNotebook ? "Page" : IsReference ? "Reference" : "Slide")} {current} / {pages.Count}";
+            navigate.Content = FilterSteps ? label + " · Annotated" : label;
+            Named(navigate, label);
+            previous.IsEnabled = StepTarget(-1).HasValue;
+            next.IsEnabled = StepTarget(1).HasValue;
+        }
         updatePageLabel = PageLabel;
         PageLabel();
         FrameworkElement content = scroll;
@@ -330,7 +350,8 @@ internal sealed partial class Workspace : IDisposable
             linkButton.Click += (_, _) => PageLinks(linkButton, current);
             bar.Children.Add(Named(linkButton, "Page links"));
         }
-        var head = referenceStart != null ? Column(Surface(bar, 6)) : Column(header);
+        var referenceCommands = IsReference ? Scroll(Surface(bar, 6)) : null;
+        var head = referenceCommands != null ? Column(referenceCommands) : Column(header);
         if (!Book.IsNotebook && !IsReference)
         {
             foreach (var (name, glyph) in new[] { ("Pen", "\uE76D"), ("Text", "\uE8D2"), ("Eraser", "\uE75C"), ("Pan", "\uE7C2") })
@@ -381,6 +402,7 @@ internal sealed partial class Workspace : IDisposable
         }
         head.Spacing = 5;
         var layout = Sections(head, content);
+        if (referenceCommands != null) ReservePaper(layout, referenceCommands);
         layout.RowSpacing = 0;
         head.Margin = new Thickness(3, 1, 3, 1);
         readerHeading = head;
@@ -481,6 +503,7 @@ internal sealed partial class Workspace : IDisposable
     {
         TextPage?.FinishText(true);
         Tool = name;
+        if (referenceTools != null) referenceTools.Content = name;
         UpdateColorLabel();
         foreach (var (label, button) in toolButtons)
             button.IsChecked = label == name;
@@ -884,17 +907,24 @@ internal sealed partial class Workspace : IDisposable
         .Where(p => p.Frame.Visibility == Visibility.Visible && (onlyMarked.IsChecked != true || annotated.Contains(p.Number)))
         .Select(p => new PageChoice(p.Number, annotated.Contains(p.Number))).ToList();
 
+    private bool FilterSteps => !Book.IsNotebook && onlyMarked.IsChecked == true;
+
+    private int? StepTarget(int direction)
+    {
+        for (int n = current + direction; n >= 1 && n <= pages.Count; n += direction)
+            if (pages[n - 1].Frame.Visibility == Visibility.Visible && (!FilterSteps || annotated.Contains(n)))
+                return n;
+        return null;
+    }
+
     private void Step(int direction)
     {
-        if (onlyMarked.IsChecked != true) { Go(current + direction); return; }
-        var next = direction > 0
-            ? annotated.Where(n => n > current).DefaultIfEmpty(current).Min()
-            : annotated.Where(n => n < current).DefaultIfEmpty(current).Max();
-        Go(next);
+        if (StepTarget(direction) is int next) Go(next);
     }
 
     private void Marked()
     {
+        updatePageLabel?.Invoke();
         if (pageMenu.IsOpen) ListPages();
     }
 
@@ -912,6 +942,11 @@ internal sealed partial class Workspace : IDisposable
             Host.Db.SetSlideLink(Id, page, new(deck.Deck, version, slide));
     }
 
+    // A wrapped toolbar can otherwise take the entire pane when the touch
+    // keyboard opens. Keep it scrollable and leave at least half for paper.
+    private static void ReservePaper(Grid pane, ScrollViewer commands) =>
+        pane.SizeChanged += (_, e) => commands.MaxHeight = Math.Max(0, e.NewSize.Height / 2 - pane.RowSpacing);
+
     private async Task<FrameworkElement> ReferencePane(ActionPanel notebookTools)
     {
         var openReference = Btn("Open this page’s reference", () =>
@@ -919,7 +954,9 @@ internal sealed partial class Workspace : IDisposable
             Host.SwitchWorkspace(Talk, null);
         });
         openReference.Visibility = Visibility.Collapsed;
-        var notes = Sections(Surface(Column(notebookTools, openReference), 6), scroll);
+        var commands = Scroll(Surface(Column(notebookTools, openReference), 6));
+        var notes = Sections(commands, scroll);
+        ReservePaper(notes, commands);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(notes, "Talk notebook");
         var exact = Host.Db.SlideLink(Id, saved.Page);
         var m = exact == null ? Preferred() : Talk.Materials.FirstOrDefault(m => m.Url == exact.Deck)
@@ -984,17 +1021,25 @@ internal sealed partial class Workspace : IDisposable
         }, "Resize reference slide and notes");
         bool stacked = false;
         double fraction = Math.Clamp(Host.Db.Setting<double?>("referenceFraction") ?? .45, .2, .8);
+        const double gripSize = 32;
+        double Limit(double desired)
+        {
+            var available = (stacked ? grid.ActualHeight : grid.ActualWidth) - gripSize;
+            var minimum = Math.Clamp((stacked ? 200 : 300) / Math.Max(1, available), .2, .5);
+            return Math.Clamp(desired, minimum, 1 - minimum);
+        }
         void Place()
         {
-            var first = new GridLength(fraction, GridUnitType.Star);
-            var second = new GridLength(1 - fraction, GridUnitType.Star);
+            var effective = Limit(fraction);
+            var first = new GridLength(effective, GridUnitType.Star);
+            var second = new GridLength(1 - effective, GridUnitType.Star);
             grid.RowDefinitions.Clear();
             grid.ColumnDefinitions.Clear();
             Grid.SetRow(drag, stacked ? 1 : 0);
             Grid.SetRow(notes, stacked ? 2 : 0);
             Grid.SetColumn(drag, stacked ? 0 : 1);
             Grid.SetColumn(notes, stacked ? 0 : 2);
-            foreach (var length in new[] { first, new GridLength(8), second })
+            foreach (var length in new[] { first, new GridLength(gripSize), second })
             {
                 if (stacked)
                     grid.RowDefinitions.Add(new() { Height = length });
@@ -1004,7 +1049,7 @@ internal sealed partial class Workspace : IDisposable
         }
         void Adjust(double delta)
         {
-            fraction = Math.Clamp(fraction + delta, .2, .8);
+            fraction = Limit(Limit(fraction) + delta);
             Place();
         }
         drag.DragDelta += (_, e) => Adjust(stacked ? e.VerticalChange / Math.Max(1, grid.ActualHeight)
@@ -1022,8 +1067,6 @@ internal sealed partial class Workspace : IDisposable
         grid.SizeChanged += (_, e) =>
         {
             bool portrait = e.NewSize.Width < 560 || e.NewSize.Width < e.NewSize.Height;
-            if (stacked == portrait)
-                return;
             stacked = portrait;
             Place();
         };
