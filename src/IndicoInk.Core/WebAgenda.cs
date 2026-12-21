@@ -11,6 +11,20 @@ public static class WebAgenda
     public static string Key(Preferences p) =>
         "responses/" + new Uri(p.Endpoint).GetLeftPart(UriPartial.Authority);
 
+    public static async Task<Conference> ConfirmImport(
+        Uri url, Preferences prefs, string key, Network network, Conference? previous,
+        Func<string, Task<bool>> confirm, CancellationToken ct, HttpMessageHandler? handler = null)
+    {
+        var destination = new Uri(prefs.Endpoint).GetLeftPart(UriPartial.Authority);
+        var message = $"Send the full source URL for {url.Host} and the page text, including links, to {destination} for agenda extraction?";
+        if (previous != null)
+            message += "\n\nThis refresh also sends the saved talk IDs, titles and start times to match talks.";
+        if (!await confirm(message))
+            throw new OperationCanceledException();
+        ct.ThrowIfCancellationRequested();
+        return await Import(url, prefs, key, network, previous, ct, handler);
+    }
+
     public static async Task<Conference> Import(
         Uri url,
         Preferences prefs,
