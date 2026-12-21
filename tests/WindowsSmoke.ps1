@@ -676,5 +676,11 @@ try {
     $selection=(Find-Control 'Settings').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
     if(!$selection.Current.IsSelected){throw 'Settings is open but its navigation item is not selected.'}
     Capture-Review 'settings'
+    Invoke-Control 'Webpage agenda extraction'
+    $null=Find-Control 'Save extraction settings'
+    Invoke-Control 'Save extraction settings'
+    $null=Find-Control 'Extraction settings saved.'
+    $null=Find-Control 'Save extraction settings'
+    Write-Output 'PASS saving keeps the extraction expander open.'
     Write-Output 'PASS automatic notebook growth on two pages, restart, reference slide and combined export.'
 } finally {if($listener){$listener.Stop()};Close-TestWindow;Write-Output "Test data: $env:INDICOINK_NATIVE_DATA"}

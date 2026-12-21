@@ -775,6 +775,7 @@ public sealed partial class MainWindow
                 })
             )
         );
+        local.Children.Add(Caption("Choose the Electron database (indicoink-persistence.sqlite3). Import reads it without changing it and looks beside it for the deck-cache folder containing downloaded slides."));
         local.Children.Add(
             Btn("Import from Electron", () =>
                 Run(async ct =>
@@ -849,45 +850,88 @@ public sealed partial class MainWindow
             PlaceholderText = "https://indico.cern.ch",
         };
         var secret = new PasswordBox { Header = "API key" };
+        var savedKeys = Column();
+        string[] targets = [];
+        var endpoint = new TextBox { Header = "Responses API base URL", Text = Prefs.Endpoint };
+        var siteStatus = Caption("");
+        var keyStatus = Caption("");
+        var endpointStatus = Caption("");
+        var modelStatus = Caption("");
+        void ShowKey(TextBlock status, string key) =>
+            status.Text = targets.Contains(key, StringComparer.OrdinalIgnoreCase)
+                ? "API key saved on this device." : "No API key saved on this device.";
+        void CheckSite()
+        {
+            var site = Links.Https(origin.Text.Trim());
+            if (site == null)
+                siteStatus.Text = origin.Text.Length == 0 ? "" : "Enter an HTTPS site.";
+            else
+                ShowKey(siteStatus, site.GetLeftPart(UriPartial.Authority));
+        }
+        void CheckEndpoint()
+        {
+            var url = Links.Web(endpoint.Text.Trim());
+            if (url == null)
+                endpointStatus.Text = "Enter an HTTPS or loopback endpoint.";
+            else
+                ShowKey(endpointStatus, WebAgenda.Key(Prefs with { Endpoint = url.AbsoluteUri }));
+        }
+        void RefreshKeys()
+        {
+            targets = Credentials.Targets();
+            savedKeys.Children.Clear();
+            foreach (var key in targets)
+                savedKeys.Children.Add(Tools(Label(key), Btn("Delete key", () =>
+                    Run(async _ =>
+                    {
+                        if (await Dialog("Delete saved key?", key, "Delete"))
+                        {
+                            Credentials.Delete(key);
+                            RefreshKeys();
+                        }
+                    }))));
+            CheckSite();
+            CheckEndpoint();
+        }
+        origin.TextChanged += (_, _) => CheckSite();
+        endpoint.TextChanged += (_, _) => CheckEndpoint();
+        secret.PasswordChanged += (_, _) => keyStatus.Text = "";
         keys.Children.Add(origin);
+        keys.Children.Add(siteStatus);
         keys.Children.Add(secret);
+        keys.Children.Add(keyStatus);
         keys.Children.Add(
             Btn("Save Indico key", () =>
                 Run(_ =>
                 {
-                    var site = Links.Https(origin.Text)?.GetLeftPart(UriPartial.Authority)
-                        ?? throw new ArgumentException("Enter an HTTPS site.");
+                    var site = Links.Https(origin.Text.Trim())?.GetLeftPart(UriPartial.Authority);
+                    if (site == null)
+                    {
+                        siteStatus.Text = "Enter an HTTPS site.";
+                        origin.Focus(FocusState.Programmatic);
+                        return Task.CompletedTask;
+                    }
                     if (string.IsNullOrWhiteSpace(secret.Password))
-                        throw new ArgumentException("Enter an API key.");
+                    {
+                        keyStatus.Text = "Enter an API key.";
+                        secret.Focus(FocusState.Programmatic);
+                        return Task.CompletedTask;
+                    }
                     Credentials.Save(site, secret.Password.Trim());
                     secret.Password = "";
-                    Show("Settings");
+                    RefreshKeys();
                     Report("Key saved to Windows Credential Manager.");
                     return Task.CompletedTask;
                 })
             )
         );
-        foreach (var key in Credentials.Targets())
-            keys.Children.Add(
-                Tools(
-                    Label(key),
-                    Btn("Delete key", () =>
-                        Run(async _ =>
-                        {
-                            if (await Dialog("Delete saved key?", key, "Delete"))
-                            {
-                                Credentials.Delete(key);
-                                Show("Settings");
-                            }
-                        })
-                    )
-                )
-            );
+        keys.Children.Add(savedKeys);
+        RefreshKeys();
         var extraction = Column();
         p.Children.Add(new Expander { Header = "Webpage agenda extraction", Content = extraction,
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
-        var endpoint = new TextBox { Header = "Responses API base URL", Text = Prefs.Endpoint };
         var model = new TextBox { Header = "Model", Text = Prefs.Model };
+        model.TextChanged += (_, _) => modelStatus.Text = "";
         var effort = new ComboBox
         {
             Header = "Reasoning effort",
@@ -895,26 +939,39 @@ public sealed partial class MainWindow
             SelectedItem = Prefs.Effort,
         };
         var token = new PasswordBox { Header = "API key (leave blank to keep the saved key)" };
-        foreach (var c in new Control[] { endpoint, model, effort, token })
+        foreach (var c in new FrameworkElement[] { endpoint, endpointStatus, model, modelStatus, effort, token })
             extraction.Children.Add(c);
         extraction.Children.Add(
             Btn("Save extraction settings", () =>
                 Run(_ =>
                 {
-                    var url = Links.Web(endpoint.Text)
-                        ?? throw new ArgumentException("Enter an HTTPS or loopback endpoint.");
+                    var url = Links.Web(endpoint.Text.Trim());
+                    if (url == null)
+                    {
+                        CheckEndpoint();
+                        endpoint.Focus(FocusState.Programmatic);
+                        return Task.CompletedTask;
+                    }
                     if (string.IsNullOrWhiteSpace(model.Text))
-                        throw new ArgumentException("Enter a model name.");
-                    Prefs = Prefs with
+                    {
+                        modelStatus.Text = "Enter a model name.";
+                        model.Focus(FocusState.Programmatic);
+                        return Task.CompletedTask;
+                    }
+                    var updated = Prefs with
                     {
                         Endpoint = url.AbsoluteUri.TrimEnd('/'),
                         Model = model.Text.Trim(),
                         Effort = (string)effort.SelectedItem,
                     };
                     if (!string.IsNullOrWhiteSpace(token.Password))
-                        Credentials.Save(WebAgenda.Key(Prefs), token.Password.Trim());
+                    {
+                        Credentials.Save(WebAgenda.Key(updated), token.Password.Trim());
+                        token.Password = "";
+                        RefreshKeys();
+                    }
+                    Prefs = updated;
                     SavePrefs();
-                    Show("Settings");
                     Report("Extraction settings saved.");
                     return Task.CompletedTask;
                 })
