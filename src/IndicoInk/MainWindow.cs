@@ -133,7 +133,9 @@ public sealed partial class MainWindow : Window
         leaveFullscreen.HorizontalAlignment = HorizontalAlignment.Right;
         leaveFullscreen.VerticalAlignment = VerticalAlignment.Top;
         leaveFullscreen.Visibility = Visibility.Collapsed;
-        reader.Children.Add(leaveFullscreen);
+        // Navigation can replace the reader without changing the presenter.
+        // Keep an exit available on every destination, including search.
+        shell.Children.Add(leaveFullscreen);
         ConfigureSyncFooter();
         Grid.SetRowSpan(activity, 2);
         shell.Children.Add(activity);
@@ -263,8 +265,8 @@ public sealed partial class MainWindow : Window
 
     private void UpdateReaderPresentation()
     {
-        bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen && reader.Visibility == Visibility.Visible;
-        viewer?.SetFullscreen(full);
+        bool full = AppWindow.Presenter.Kind == AppWindowPresenterKind.FullScreen;
+        viewer?.SetFullscreen(full && reader.Visibility == Visibility.Visible);
         leaveFullscreen.Visibility = full ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -522,7 +524,7 @@ public sealed partial class MainWindow : Window
         ScheduleDeferredImport();
         libraryLoad?.Cancel();
         navigationVersion++;
-        if (reader.Children.Count > 1) reader.Children.RemoveAt(0);
+        reader.Children.Clear();
         reader.Visibility = Visibility.Collapsed;
         nav.Visibility = Visibility.Visible;
         nav.IsPaneVisible = true;

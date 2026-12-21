@@ -202,6 +202,9 @@ try {
                 if([Math]::Abs($viewport.$edge-$screen.$edge) -gt 2){throw "Fullscreen $edge mismatch: $viewport inside $screen"}
             }
             Capture-Review 'fullscreen'
+            Invoke-Control 'Full screen slide tools'
+            foreach($control in 'Undo','Fit','Slide 20 / 96','Page links'){Assert-Visible $control}
+            Invoke-Control 'Full screen slide tools'
             Add-Type -AssemblyName System.Windows.Forms
             [Microsoft.VisualBasic.Interaction]::AppActivate($proc.Id)
             (Find-Control 'SlideRoll' -ById).SetFocus()
@@ -527,6 +530,10 @@ try {
     for($i=0;$i -lt 30 -and $scrollPattern.Current.HorizontallyScrollable;$i++){Start-Sleep -Milliseconds 100}
     if($scrollPattern.Current.HorizontallyScrollable){throw 'Fit left horizontal scrolling on the page.'}
     Write-Output 'PASS toolbar zoom enlarges the slide inside the same viewport and Fit restores its width.'
+    Invoke-Control 'Talk actions'
+    Invoke-Control 'Full screen (F11)'
+    Assert-Visible 'Exit full screen'
+    Start-Sleep -Milliseconds 450
     $target=Find-Control 'Slide1Link1' -ById
     if($Pointer){
         $bounds=$target.Current.BoundingRectangle
@@ -535,6 +542,8 @@ try {
     $null=Find-Control 'Copy link'
     Invoke-Control 'Open in IndicoInk'
     $null=Find-Control 'Conference day'
+    Assert-Visible 'Exit full screen'
+    Invoke-Control 'Exit full screen'
     Invoke-Control 'Tracking workshop'
     $null=Find-Control 'Slide 1 / 3'
     if((Find-Control 'Undo').Current.IsEnabled){throw 'Activating a PDF link recorded an ink stroke.'}

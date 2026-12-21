@@ -357,7 +357,11 @@ internal sealed partial class Workspace : IDisposable
                 Grid.SetRow(strip, narrow ? 1 : 0);
                 Grid.SetColumnSpan(strip, narrow ? 4 : 1);
             };
-            var reading = ReadingPane(bar, back);
+            var reading = ReadingPane(bar, back, out var toggleTools);
+            var fullTools = Named(Btn("Tools", toggleTools), "Full screen slide tools");
+            fullTools.HorizontalAlignment = HorizontalAlignment.Right;
+            fullTools.VerticalAlignment = VerticalAlignment.Top;
+            fullTools.Margin = new Thickness(0, 0, 52, 0);
             content = reading;
             if (path == null)
             {
@@ -375,8 +379,18 @@ internal sealed partial class Workspace : IDisposable
             }
             placeDrawingTools = full =>
             {
-                if (full) { header.Children.Remove(strip); reading.Children.Add(strip); }
-                else { reading.Children.Remove(strip); header.Children.Add(strip); }
+                if (full)
+                {
+                    header.Children.Remove(strip);
+                    reading.Children.Add(strip);
+                    reading.Children.Add(fullTools);
+                }
+                else
+                {
+                    reading.Children.Remove(fullTools);
+                    reading.Children.Remove(strip);
+                    header.Children.Add(strip);
+                }
             };
         }
         head.Spacing = 5;
@@ -712,7 +726,7 @@ internal sealed partial class Workspace : IDisposable
             scroll.ChangeView(null, Math.Max(0, (PageTop(current) + fraction * pages[current - 1].Frame.Height) * scroll.ZoomFactor), null, true);
     }
 
-    private Grid ReadingPane(ActionPanel bar, StackPanel back)
+    private Grid ReadingPane(ActionPanel bar, StackPanel back, out Action toggleTools)
     {
         var controls = Surface(Column(bar, BuildNavigator()), 4);
         controls.Style = UiStyle("ReaderToolsSurface");
@@ -751,10 +765,10 @@ internal sealed partial class Workspace : IDisposable
                 scroll.ChangeView(null, offset + (PageStart - previousStart) * scroll.ZoomFactor, null, true);
         }
         dismissTools = CloseOverlay;
-        var toggle = Named(Btn("Slide tools and navigation", () =>
+        toggleTools = () =>
         {
             if (overlay.Content != null) { CloseOverlay(); return; }
-            if (scroll.VerticalOffset < 1)
+            if (!fullscreen && scroll.VerticalOffset < 1)
             {
                 toolbarSlot.Visibility = toolbarSlot.Visibility == Visibility.Visible
                     ? Visibility.Collapsed : Visibility.Visible;
@@ -764,10 +778,12 @@ internal sealed partial class Workspace : IDisposable
             }
             toolbarSlot.Height = toolbarSlot.ActualHeight;
             toolbarSlot.Children.Clear();
+            overlay.Margin = new Thickness(0, fullscreen ? 52 : 0, 0, 0);
             overlay.Content = controls;
             overlay.Visibility = Visibility.Visible;
             UpdateChevron();
-        }), "Slide tools and navigation");
+        };
+        var toggle = Named(Btn("Slide tools and navigation", toggleTools), "Slide tools and navigation");
         toggle.Content = chevron;
         toolbarSlot.Loaded += (_, _) => UpdateChevron();
         toggle.Style = UiStyle("SubtleButtonStyle");
