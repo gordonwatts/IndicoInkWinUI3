@@ -81,6 +81,9 @@ function Invoke-Control([string]$name){
     Invoke-Element $el
 }
 function Invoke-Element($el){
+    # Filter changes can temporarily disable paging until the next UI pass.
+    for($i=0;$i -lt 25 -and !$el.Current.IsEnabled;$i++){Start-Sleep -Milliseconds 100}
+    if(!$el.Current.IsEnabled){throw "Control stayed disabled: $($el.Current.Name)"}
     $pattern=$null
     if($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$pattern.Invoke();return}
     if($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$pattern)){$pattern.Expand();return}
@@ -511,6 +514,8 @@ try {
     if(!$number){throw 'Missing slide 2 in the persistent navigator.'}
     Invoke-Element $number
     $null=Find-Control 'Slide 2 / 3'
+    # Let animated navigation finish before changing the length of the slide list.
+    Start-Sleep -Milliseconds 450
     Invoke-Control 'Show only annotated slides'
     $null=Find-Control 'No annotated slides yet.'
     Invoke-Control 'Show only annotated slides'
