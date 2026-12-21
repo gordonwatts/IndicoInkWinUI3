@@ -481,6 +481,12 @@ try {
     $null=Find-Control 'Remove bookmark for Tracking workshop'
     Set-TestSize 740 800
     Assert-Visible 'Actions for Open data for the next run'
+    $star=(Find-Control 'Remove bookmark for Tracking workshop').Current.BoundingRectangle
+    $notebookButton=(Find-Control 'Open notebook for Tracking workshop').Current.BoundingRectangle
+    $more=(Find-Control 'Actions for Tracking workshop').Current.BoundingRectangle
+    if($star.Right -ge $notebookButton.Left -or $notebookButton.Right -ge $more.Left){
+        throw 'Adjacent talk controls have no gap in the compact agenda.'
+    }
     Assert-Visible 'Computing  ·  Hall A'
     Assert-Visible '10:00–11:00'
     Capture-Review 'conference-compact'

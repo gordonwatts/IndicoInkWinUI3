@@ -171,12 +171,22 @@ public sealed partial class MainWindow
                 Named(card, t.Title);
                 var primary = name is "Bookmarks" or "Annotated" ? "Show on agenda" : linked ? "Open linked agenda"
                     : slideCount > 0 ? "Open slides" : t.Materials.Count > 0 ? "Open materials" : "Open notebook";
+                if (name is "Agenda" or "Search")
+                {
+                    if (linked)
+                    {
+                        primary = "Open in browser";
+                        lines.Children.Add(Row(new FontIcon { Glyph = "\uE8A7", FontSize = 14 }, Caption(primary)));
+                    }
+                    else
+                        lines.Children.Add(Caption(primary));
+                }
                 ToolTipService.SetToolTip(card, primary);
                 Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(card, primary);
                 if (name == "Agenda" && t.Id == revealTalk) reveal = card;
 
                 var actions = Row();
-                actions.Spacing = 0;
+                actions.Spacing = 8;
                 var star = IconButton(bookmarks.Contains(t.Id) ? Symbol.SolidStar : Symbol.OutlineStar,
                     (bookmarks.Contains(t.Id) ? "Remove bookmark for " : "Bookmark ") + t.Title,
                     () => ToggleBookmark(t));
@@ -197,23 +207,37 @@ public sealed partial class MainWindow
                 if (name != "Agenda")
                     choices.Add(Command("Show on agenda", () => Reveal(t)));
                 var url = linked && t.LinkedAgenda.Length > 0 ? t.LinkedAgenda : t.Url;
-                choices.Add(Command("Open in browser", () => Run(_ => Launch(url))));
+                var browser = Command("Open in browser", () => Run(_ => Launch(url)));
+                browser.Icon = new FontIcon { Glyph = "\uE8A7" };
+                choices.Add(browser);
                 choices.Add(Command("Copy URL", () => Copy(url)));
                 var more = More("Actions for " + t.Title, choices.ToArray());
                 more.Style = (Style)Application.Current.Resources["SubtleButtonStyle"];
                 actions.Children.Add(more);
-                var g = new Grid { ColumnSpacing = 2 };
+                foreach (Button action in actions.Children)
+                    action.MinWidth = action.MinHeight = 44;
+                var g = new Grid { ColumnSpacing = 4, RowSpacing = 4 };
+                g.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                g.RowDefinitions.Add(new() { Height = GridLength.Auto });
+                g.RowDefinitions.Add(new() { Height = GridLength.Auto });
                 g.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
                 g.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
                 g.Children.Add(card);
                 Grid.SetColumn(actions, 1);
                 g.Children.Add(actions);
+                // Keep the title readable even in a narrow parallel session column.
+                g.SizeChanged += (_, e) =>
+                {
+                    bool stacked = e.NewSize.Width < 180 + actions.ActualWidth;
+                    Grid.SetColumnSpan(card, stacked ? 2 : 1);
+                    Grid.SetColumn(actions, stacked ? 0 : 1);
+                    Grid.SetRow(actions, stacked ? 1 : 0);
+                    actions.HorizontalAlignment = HorizontalAlignment.Left;
+                };
                 if (name == "Agenda" && !linked && slideCount > 1)
                 {
-                    g.RowDefinitions.Add(new() { Height = GridLength.Auto });
-                    g.RowDefinitions.Add(new() { Height = GridLength.Auto });
                     var picker = DeckPicker(t, DefaultDeck(t), $"{slideCount} slide decks");
-                    Grid.SetRow(picker, 1);
+                    Grid.SetRow(picker, 2);
                     Grid.SetColumnSpan(picker, 2);
                     g.Children.Add(picker);
                 }
