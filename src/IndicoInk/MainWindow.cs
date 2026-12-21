@@ -134,8 +134,7 @@ public sealed partial class MainWindow : Window
         leaveFullscreen.VerticalAlignment = VerticalAlignment.Top;
         leaveFullscreen.Visibility = Visibility.Collapsed;
         reader.Children.Add(leaveFullscreen);
-        Grid.SetRow(feedback, 1);
-        shell.Children.Add(feedback);
+        ConfigureSyncFooter();
         Grid.SetRowSpan(activity, 2);
         shell.Children.Add(activity);
         cancel.Click += (_, _) =>

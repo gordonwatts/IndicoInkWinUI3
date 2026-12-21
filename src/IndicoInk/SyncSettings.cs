@@ -7,6 +7,37 @@ namespace IndicoInk;
 
 public sealed partial class MainWindow
 {
+    private readonly ProgressRing syncRing = new() { Width = 20, Height = 20, IsActive = false };
+    private readonly StackPanel syncStatus = new()
+    {
+        Orientation = Orientation.Horizontal,
+        Spacing = 6,
+        Margin = new Thickness(8, 4, 8, 4),
+        Visibility = Visibility.Collapsed,
+    };
+    private bool pairing;
+
+    private void ConfigureSyncFooter()
+    {
+        Named(syncRing, "Syncing library");
+        syncStatus.Children.Add(syncRing);
+        syncStatus.Children.Add(Label("Syncing library…"));
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
+            syncStatus, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
+        var footer = new StackPanel();
+        footer.Children.Add(syncStatus);
+        footer.Children.Add(feedback);
+        Grid.SetRow(footer, 1);
+        shell.Children.Add(footer);
+    }
+
+    private void UpdateSyncIndicator()
+    {
+        var active = pairing || syncAttempt != null;
+        syncRing.IsActive = active;
+        syncStatus.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+    }
+
     private CancellationTokenSource? syncAttempt;
     private TextBlock? syncCaption;
     private string? syncError;
@@ -26,7 +57,7 @@ public sealed partial class MainWindow
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
             syncCaption, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         var actions = Tools(Btn(connection == null ? "Choose sync folder" : "Locate sync folder",
-            () => Run(PairFolder)));
+            () => Run(PairFolder, "Connecting sync folder…")));
         if (connection != null)
         {
             actions.Children.Add(Btn(connection.Paused ? "Resume sync" : "Pause sync", () => Run(_ =>
@@ -53,6 +84,21 @@ public sealed partial class MainWindow
         var folder = await picker.PickSingleFolderAsync();
         if (folder == null)
             return;
+        pairing = true;
+        try
+        {
+            UpdateSyncIndicator();
+            await ConnectFolder(folder, ct);
+        }
+        finally
+        {
+            pairing = false;
+            UpdateSyncIndicator();
+        }
+    }
+
+    private async Task ConnectFolder(Windows.Storage.StorageFolder folder, CancellationToken ct)
+    {
         FolderSync.CheckLocation(Db.Folder, folder.Path);
         var current = Db.SyncConnection;
         var preview = await ExchangeFolder(new(folder.Path, current?.Workspace, Pairing: PairingMode.Preview), ct);
@@ -121,6 +167,7 @@ public sealed partial class MainWindow
         Conference? currentConference = null;
         try
         {
+            UpdateSyncIndicator();
             UpdateSyncCaption();
             var outbox = await OnSyncDatabase(db => db.SyncOutbox(8), ct);
             foreach (var file in outbox)
@@ -227,6 +274,7 @@ public sealed partial class MainWindow
         finally
         {
             syncAttempt = null;
+            UpdateSyncIndicator();
             if (!syncClosing && !ct.IsCancellationRequested)
             {
                 syncError = error;
