@@ -85,6 +85,22 @@ try
     File.Delete(desktop.CachePath(book));
     var prior = await Call("export_notes", new() { ["url"] = url, ["markdownPath"] = Path.Combine(root, "prior.md") });
     Check(File.ReadAllText(prior).Contains("Slide 1"), "Missing original annotated version");
+    var shortBook = new Book(url, "2", "https://indico.example/short.pdf");
+    var shortPath = desktop.CachePath(shortBook);
+    File.Copy(Path.Combine(AppContext.BaseDirectory, "multi-page.pdf"), shortPath);
+    desktop.Change(desktop.Open(shortBook), [new(4, null, mark)]);
+    var bad = Path.Combine(root, "missing.md");
+    foreach (var reason in new[] { "Slide 4", "cache it" })
+    {
+        var count = Directory.GetDirectories(root, "indicoink-*").Length;
+        var result = await client.CallToolAsync("export_notes", new Dictionary<string, object?>
+            { ["url"] = url, ["talkId"] = "2", ["markdownPath"] = bad }, cancellationToken: ct);
+        Check(result.IsError == true && result.Content.OfType<TextContentBlock>().Any(b => b.Text.Contains(reason)),
+            "Expected actionable error for " + reason);
+        Check(!File.Exists(bad) && Directory.GetDirectories(root, "indicoink-*").Length == count, "Partial export");
+        if (File.Exists(shortPath)) File.Delete(shortPath);
+    }
+    Console.WriteLine("PASS out-of-range and unavailable slides fail cleanly without downloading.");
     Console.WriteLine("PASS MCP discovery, import, duplicate handling, live reads, versioned slide and notebook export.");
 }
 finally
