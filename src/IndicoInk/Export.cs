@@ -88,9 +88,9 @@ public sealed partial class MainWindow
                             string label = (book.IsNotebook ? "Note page " : "Slide ") + p;
                             Report("Exporting " + t.Title + " · " + label);
                             var marks = Db.Marks(id, p);
-                            bool unavailable = pdf != null && !Slides.HasPage(pdf, p);
-                            byte[] bytes = await RenderMarks(unavailable ? null : pdf, p, marks);
+                            byte[] bytes = await RenderMarks(pdf, p, marks);
                             await output.WriteLineAsync($"### {label}\n");
+                            bool unavailable = pdf != null && !Slides.HasPage(pdf, p);
                             if (unavailable)
                                 await output.WriteLineAsync("- Slide outside the cached PDF. Only ink and text are shown.\n");
                             if (book.IsNotebook && Db.SlideLink(id, p) is { } reference)
@@ -124,6 +124,8 @@ public sealed partial class MainWindow
     internal static async Task<byte[]> RenderMarks(PdfDocument? pdf, int page, List<Mark> marks)
     {
         const int width = 1600;
+        if (pdf != null && !Slides.HasPage(pdf, page))
+            pdf = null;
         using var stream = pdf == null ? null : await Slides.Render(pdf, page, width);
         using var source = stream?.AsStreamForRead();
         using var slide = source == null ? null : new Bitmap(source);
