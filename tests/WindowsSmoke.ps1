@@ -538,6 +538,11 @@ try {
         if(!$undo.Current.IsEnabled){throw 'Dragging over a PDF link did not draw.'}
         Invoke-Element $undo
         for($i=0;$i -lt 20 -and $undo.Current.IsEnabled;$i++){Start-Sleep -Milliseconds 100}
+        if($undo.Current.IsEnabled){throw 'Undo did not remove the link stroke.'}
+        # Undo scrolls to the annotated page. Read the link at its new position.
+        Start-Sleep -Milliseconds 200
+        $bounds=(Find-Control 'Slide1Link1' -ById).Current.BoundingRectangle
+        if($bounds.IsEmpty){throw 'PDF link disappeared after undo.'}
         [SmokePointer]::Click($proc.MainWindowHandle,[int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2))
     } else {Invoke-Element $target}
     $null=Find-Control 'Destination · indico.example'
