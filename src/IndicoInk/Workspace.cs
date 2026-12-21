@@ -213,7 +213,7 @@ internal sealed partial class Workspace : IDisposable
         jump.ValueChanged += (_, e) =>
         {
             if (!positionUpdate && double.IsFinite(e.NewValue))
-                Go((int)e.NewValue, animate: true);
+                Jump((int)e.NewValue);
         };
         var heading = Label(Talk.Title, 18);
         heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
@@ -352,7 +352,7 @@ internal sealed partial class Workspace : IDisposable
             header.RowDefinitions.Add(new() { Height = GridLength.Auto });
             header.SizeChanged += (_, e) =>
             {
-                bool narrow = e.NewSize.Width < 560;
+                bool narrow = e.NewSize.Width < 680;
                 Grid.SetColumn(strip, narrow ? 0 : 2);
                 Grid.SetRow(strip, narrow ? 1 : 0);
                 Grid.SetColumnSpan(strip, narrow ? 4 : 1);
@@ -585,7 +585,9 @@ internal sealed partial class Workspace : IDisposable
                     return;
                 if (scroll.ScrollableHeight > 0 && Math.Abs(scroll.ScrollableHeight - scroll.VerticalOffset) < 1)
                     nearest = pages.Last(p => p.Frame.Visibility == Visibility.Visible).Number;
+                bool leavingBuild = current != nearest && FilteredBuild(current);
                 SetCurrent(nearest);
+                if (leavingBuild || buildsPending) ApplyBuilds();
                 updatePageLabel?.Invoke();
                 zoomLabel.Text = $"{Math.Round(z * 100)}%";
                 if (saveAfterScroll)
@@ -671,6 +673,21 @@ internal sealed partial class Workspace : IDisposable
     private double PageFraction() => (scroll.VerticalOffset / scroll.ZoomFactor - PageTop(current))
         / Math.Max(1, pages[current - 1].Frame.Height);
 
+    // An explicit selection temporarily reveals only the requested build.
+    // Arrow stepping still skips filtered slides.
+    private void Jump(int page)
+    {
+        if (page < 1 || page > pages.Count) return;
+        if (pages[page - 1].Frame.Visibility == Visibility.Collapsed)
+        {
+            if (pages.Any(p => p.HasPointer)) return;
+            SetCurrent(page);
+            ApplyBuilds(preservePosition: false);
+            Go(page);
+        }
+        else Go(page, animate: true);
+    }
+
     internal void Go(int page, bool animate = false)
     {
         page = Math.Clamp(page, 1, pages.Count);
@@ -687,6 +704,12 @@ internal sealed partial class Workspace : IDisposable
                 return;
         }
         dismissTools?.Invoke();
+        if (page != current && FilteredBuild(current))
+        {
+            SetCurrent(page);
+            ApplyBuilds(preservePosition: false);
+            animate = false;
+        }
         Root.UpdateLayout();
         scroll.ChangeView(null, PageTop(page) * scroll.ZoomFactor, null, !animate);
         SetCurrent(page);
@@ -728,12 +751,15 @@ internal sealed partial class Workspace : IDisposable
             HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
         };
         reader.Children.Add(overlay);
-        var chevron = new FontIcon { FontSize = 14 };
+        var arrow = new FontIcon { FontSize = 14 };
+        var counter = Label($"{current} / {pages.Count}", 13);
+        var chevron = Row(arrow, Label("Tools", 13), counter);
+        updatePageLabel += () => counter.Text = $"{current} / {pages.Count}";
         void UpdateChevron()
         {
             bool visible = overlay.Content != null || (toolbarSlot.Visibility == Visibility.Visible
                 && scroll.VerticalOffset < PageStart * scroll.ZoomFactor);
-            chevron.Glyph = visible ? "\uE70E" : "\uE70D";
+            arrow.Glyph = visible ? "\uE70E" : "\uE70D";
         }
         scroll.ViewChanged += (_, _) => UpdateChevron();
         void CloseOverlay()
@@ -802,18 +828,12 @@ internal sealed partial class Workspace : IDisposable
         slideList.ItemClick += (_, e) =>
         {
             if (Equals(e.ClickedItem, slideList.SelectedItem) && !syncingNavigator)
-                Go(listedSlides[slideList.SelectedIndex], animate: true);
+                Jump(listedSlides[slideList.SelectedIndex]);
         };
         slideList.SelectionChanged += (_, _) =>
         {
             if (syncingNavigator || slideList.SelectedIndex < 0) return;
-            int number = listedSlides[slideList.SelectedIndex];
-            if (pages[number - 1].Frame.Visibility == Visibility.Collapsed)
-            {
-                allPages.IsChecked = true;
-                ApplyBuilds();
-            }
-            Go(number, animate: true);
+            Jump(listedSlides[slideList.SelectedIndex]);
         };
         var grid = new Grid { ColumnSpacing = 12 };
         grid.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
