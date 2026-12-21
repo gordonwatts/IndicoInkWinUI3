@@ -191,9 +191,19 @@ public sealed partial class Library : IDisposable
     {
         var old = Get(incoming.Url);
         var fresh = incoming.Talks.ToDictionary(t => t.Id);
+        var splits = FindTalkSplits(old, fresh);
         if (old != null)
             foreach (var before in old.Talks)
             {
+                if (splits.TryGetValue(before.Id, out var owners))
+                {
+                    // Keep removed materials accessible, but never reattach a sibling's deck.
+                    var missing = before.Materials.Where(m => owners.All(t => t.Materials.All(d => d.Url != m.Url)))
+                        .Select(m => m with { Archived = true }).ToList();
+                    foreach (var owner in owners)
+                        fresh[owner.Id] = owner with { Materials = [.. owner.Materials, .. missing] };
+                    continue;
+                }
                 if (!fresh.TryGetValue(before.Id, out var now))
                 {
                     fresh[before.Id] = before with { Archived = true };
@@ -226,7 +236,18 @@ public sealed partial class Library : IDisposable
                 importingSync
             );
             foreach (var t in merged.Talks)
+            {
                 Exec("INSERT OR IGNORE INTO talks(event,id) VALUES($p0,$p1)", merged.Url, t.Id);
+                // A new profile may receive the split catalog before deletion
+                // records addressed to an earlier, now retired identity.
+                if (importingSync && t.PreviousId is { Length: > 0 } previous)
+                    Exec("INSERT OR IGNORE INTO talks(event,id) VALUES($p0,$p1)", merged.Url, previous);
+            }
+            // The originating refresh publishes both copies and removals through the journal.
+            // Replaying that migration on receipt could revive a copy the user already deleted.
+            if (!importingSync)
+                foreach (var (source, owners) in splits)
+                    SplitTalk(merged.Url, source, owners);
             if (!importingSync && SyncConnection != null)
             {
                 Exec("DELETE FROM sync_hidden WHERE event=$p0", merged.Url);

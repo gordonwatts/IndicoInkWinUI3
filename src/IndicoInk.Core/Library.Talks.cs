@@ -1,0 +1,82 @@
+namespace IndicoInk.Core;
+
+public sealed partial class Library
+{
+    // A replacement is new exactly once. Subsequent saves (including archived
+    // talks) must respect edits and removals made after the split.
+    private static Dictionary<string, List<Talk>> FindTalkSplits(Conference? old, Dictionary<string, Talk> fresh)
+    {
+        if (old == null)
+            return [];
+        var saved = old.Talks.Select(t => t.Id).ToHashSet();
+        var splits = fresh.Values
+            .Where(t => t.PreviousId is { } id && saved.Contains(id) && !saved.Contains(t.Id))
+            .GroupBy(t => t.PreviousId!)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        foreach (var (source, owners) in splits)
+            if (fresh.TryGetValue(source, out var original))
+                owners.Add(original);
+        return splits;
+    }
+
+    // Called inside Save's transaction. Use the normal journal for each target
+    // so deleting a copy on one device also deletes only that copy on its peers.
+    private void SplitTalk(string url, string source, List<Talk> owners)
+    {
+        if (Bookmarks(url).Contains(source))
+        {
+            foreach (var target in owners.Where(t => t.Id != source))
+                Bookmark(url, target.Id, true);
+            if (owners.All(t => t.Id != source))
+                Bookmark(url, source, false);
+        }
+
+        foreach (var (id, book) in Annotated(url).Where(b => b.Book.Talk == source))
+        {
+            var pages = Pages(id);
+            foreach (var page in pages)
+            {
+                var link = book.IsNotebook ? SlideLink(id, page) : null;
+                var deck = book.IsNotebook ? link?.Deck : book.Deck;
+                var targets = owners.Where(t => t.Materials.Any(m => m.Url == deck)).ToList();
+                if (targets.Count == 0)
+                    targets = owners;
+                var marks = Marks(id, page);
+                foreach (var target in targets.Where(t => t.Id != source))
+                {
+                    var copy = book with { Talk = target.Id };
+                    var destination = Open(copy);
+                    if (book.IsNotebook)
+                    {
+                        var identity = EnsureNotebookPage(id, page);
+                        Exec("INSERT OR IGNORE INTO notebook_pages VALUES($p0,$p1,$p2,$p3)",
+                            destination, page, identity.Id.ToString("D"), identity.Position);
+                        if (link != null)
+                            StoreSlideReference(destination, page, link);
+                        else if (Reference(id, page) is int slide)
+                            Reference(destination, page, slide);
+                    }
+                    else if (book.Version != Book.UnknownVersion && File.Exists(CachePath(book)))
+                    {
+                        if (!File.Exists(CachePath(copy)))
+                            File.Copy(CachePath(book), CachePath(copy));
+                        if (book.Version == CachedVersion(book))
+                            Exec("INSERT OR IGNORE INTO cache_versions VALUES($p0,$p1,$p2,$p3)",
+                                url, target.Id, book.Deck, book.Version);
+                    }
+
+                    SaveView(destination, View(id));
+                    foreach (var mark in marks)
+                        Apply(destination, new(page, null, mark), true);
+                }
+                if (targets.Any(t => t.Id == source))
+                    continue;
+                foreach (var mark in marks)
+                    Apply(id, new(page, mark, null), true);
+                if (book.IsNotebook)
+                    ClearBlankReference(id, page);
+                Exec("DELETE FROM edits WHERE book=$p0", id);
+            }
+        }
+    }
+}
