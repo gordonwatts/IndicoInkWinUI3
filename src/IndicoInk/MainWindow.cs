@@ -530,14 +530,14 @@ public sealed partial class MainWindow : Window
         ScheduleDeferredImport();
         libraryLoad?.Cancel();
         navigationVersion++;
-        retryAction = null;
-        retry.Visibility = Visibility.Collapsed;
         if (reader.Children.Count > 1) reader.Children.RemoveAt(0);
         reader.Visibility = Visibility.Collapsed;
         nav.Visibility = Visibility.Visible;
         nav.IsPaneVisible = true;
         nav.PaneDisplayMode = name == "Agenda" ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Auto;
         section = name;
+        retryAction = null;
+        retry.Visibility = Visibility.Collapsed;
         title.Visibility = Visibility.Visible;
         title.Text = name;
         Report("");
