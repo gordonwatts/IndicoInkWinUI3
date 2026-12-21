@@ -125,11 +125,12 @@ var talk = ev.Talks[0];
 Check(
     ev.Talks.Count == 2
         && ev.Talks[1].Day == talk.Day
-        && ev.Talks[1].Id == "73"
+        && ev.Talks[1].Id == "sub/73"
         && talk.Room == "Hall A",
     "nested conference and inherited schedule"
 );
 Check(talk.Materials.Single().IsSlide, "relative PDF attachment");
+NestedTalkChecks.Run(url, Check);
 var dir = Directory.CreateTempSubdirectory("IndicoInk-check").FullName;
 var book = new Book(ev.Url, talk.Id, talk.Materials[0].Url);
 var mark = new Mark("s", "#111111", 2, [new(.2f, .4f)]);

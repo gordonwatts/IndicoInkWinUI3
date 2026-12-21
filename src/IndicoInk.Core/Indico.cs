@@ -113,6 +113,11 @@ public static class Indico
                 id = Links.Hash(n.Str("url", "title") + "|" + Stamp(n["startDate"]));
             if (block)
                 id = "session/" + id;
+            // Keep the remote contribution ID in fallback URLs and parent paths.
+            // Only the local identity needs a separate namespace.
+            var remoteId = id;
+            if (sub)
+                id = "sub/" + remoteId;
             var title = First(n.Str("title"), "Untitled contribution");
             session = First(n.Str("session"), n["session"].Str("title"), session, "Unscheduled");
             room = First(n.Str("roomFullname", "room", "location"), room);
@@ -125,7 +130,7 @@ public static class Indico
                         + (
                             block
                                 ? "/sessions/" + Uri.EscapeDataString(id["session/".Length..])
-                                : "/contributions/" + Uri.EscapeDataString(id)
+                                : "/contributions/" + Uri.EscapeDataString(remoteId)
                         )
                         + "/"
                 ),
@@ -162,7 +167,8 @@ public static class Indico
                 source.AbsoluteUri,
                 material,
                 n.Str("description") + " " + string.Join(" ", n.Children("keywords")),
-                linked ?? ""
+                linked ?? "",
+                PreviousId: sub ? remoteId : null
             );
             if (talks.TryGetValue(id, out var previous))
                 talks[id] = previous with
@@ -175,7 +181,7 @@ public static class Indico
             else
                 talks[id] = item;
             foreach (var child in n.Children("subContributions"))
-                Add(child, session, room, start, end, inherited, id);
+                Add(child, session, room, start, end, inherited, remoteId);
         }
         foreach (var s in ev.Children("sessions"))
         {
