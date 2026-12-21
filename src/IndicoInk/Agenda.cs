@@ -522,7 +522,7 @@ public sealed partial class MainWindow
         return decks.FirstOrDefault(m => m.Url == choice) ?? decks.FirstOrDefault();
     }
 
-    private void Details(Talk t, double restore = 0)
+    private void Details(Talk t, double restore = 0, bool revealDefault = false)
     {
         talk = t;
         title.Text = t.Title;
@@ -553,15 +553,23 @@ public sealed partial class MainWindow
                 )
             );
         panel.Children.Add(Label("Slide materials", 20));
-        var selected = Db.Selection(ev.Url, t.Id);
+        var selected = DefaultDeck(t)?.Url;
+        if (t.Materials.Count(m => m.IsSlide) > 1)
+            panel.Children.Add(Caption("Open slides makes that deck the default after it opens. Set as default changes the deck without opening it."));
         foreach (var m in t.Materials.OrderByDescending(m => m.Url == selected))
         {
             var b = new Book(ev.Url, t.Id, m.Url);
             var description =
-                m.ToString()
-                + (m.Url == selected ? "   ·   Selected" : "")
+                (m.Url == selected ? "Default deck · " : "") + m
                 + (File.Exists(Db.CachePath(b)) ? "   ·   Available offline" : "");
             var materialHeading = Label(description, 16);
+            if (m.Url == selected)
+            {
+                materialHeading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
+                if (revealDefault)
+                    materialHeading.Loaded += (_, _) => materialHeading.StartBringIntoView(
+                        new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false });
+            }
             var actions = Tools();
             if (m.IsSlide)
                 actions.Children.Add(Btn("Open slides", () => Run(ct => OpenWorkspace(t, m, ct))));
@@ -569,7 +577,7 @@ public sealed partial class MainWindow
                 actions.Children.Add(Btn("Set as default", () => Run(_ =>
                 {
                     Db.Select(b);
-                    Details(t);
+                    Details(t, revealDefault: true);
                     return Task.CompletedTask;
                 })));
             if (m.IsSlide && File.Exists(Db.CachePath(b)))
@@ -631,7 +639,7 @@ public sealed partial class MainWindow
                 annotated > 0
                 && !await Dialog(
                     "Use updated slides?",
-                    $"The earlier PDF and its {annotated} annotated page(s) will be available in Materials and details.",
+                    Label($"Use the new PDF without moving your notes? The earlier PDF and its {annotated} annotated page(s) will remain in Materials and details under Open saved version."),
                     "Use updated slides",
                     "Keep current slides"
                 )
