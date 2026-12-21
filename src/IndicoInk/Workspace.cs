@@ -67,6 +67,7 @@ internal sealed partial class Workspace : IDisposable
     private FrameworkElement? readerHeading;
     private Action<bool>? placeDrawingTools;
     private Visibility previousTools;
+    private (int Page, double Fraction)? presentationAnchor;
     private bool fullscreen;
     private readonly TextBlock emptySlides = Caption("No annotated slides yet.");
     private Action? dismissTools;
@@ -574,6 +575,22 @@ internal sealed partial class Workspace : IDisposable
             do
             {
                 dirty = false;
+                // Presenter and viewport size changes can arrive in separate
+                // layout passes. Use the final wrapped toolbar height.
+                if (presentationAnchor is { } anchor)
+                {
+                    presentationAnchor = null;
+                    if (anchor.Page == current)
+                    {
+                        Root.UpdateLayout();
+                        var anchorTop = PageTop(current) + anchor.Fraction * pages[current - 1].Frame.Height;
+                        scroll.ChangeView(null, Math.Max(0, anchorTop * scroll.ZoomFactor), null, true);
+                        // ChangeView updates VerticalOffset asynchronously. Wait for the
+                        // next pass before deciding whether the reader left a hidden build.
+                        Queue();
+                        return;
+                    }
+                }
                 var z = scroll.ZoomFactor;
                 var top = scroll.VerticalOffset / z;
                 var viewport = scroll.ViewportHeight / z;
@@ -715,6 +732,11 @@ internal sealed partial class Workspace : IDisposable
         dismissTools?.Invoke();
         placeDrawingTools?.Invoke(value);
         double fraction = restored && scroll.VerticalOffset > 0 ? PageFraction() : 0;
+        if (restored && (current > 1 || scroll.VerticalOffset > 0))
+        {
+            presentationAnchor = (current, fraction);
+            Queue();
+        }
         readerHeading.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
         if (toolbarSlot != null)
         {
