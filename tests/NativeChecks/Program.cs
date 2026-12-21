@@ -71,6 +71,25 @@ internal static class Program
         var again = await slides.Fetch(b, mat, default);
         if (fetch.Requests != 1 || again != file)
             throw new Exception("Offline cache miss.");
+        var batch = new DownloadBatch(new(uri, "Workshop", "", "UTC", [
+            talk,
+            talk with { Id = "2", Materials = [mat, mat with { Url = uri + "/two.pdf" }] },
+            talk with { Id = "3", Archived = true },
+        ]));
+        var failed = await batch.Attempt(job => job.Talk.Id == talk.Id
+            ? slides.Fetch(b, job.Deck, default)
+            : Task.FromException(new IOException("Offline")), _ => { }, default);
+        if (failed.Count != 2 || batch.Available != 1 || batch.Total != 3 || fetch.Requests != 1)
+            throw new Exception("Bulk results lost a failure or missed the cache.");
+        var retried = new List<DownloadBatch.Job>();
+        var remaining = await batch.Attempt(job =>
+        {
+            retried.Add(job);
+            return Task.CompletedTask;
+        }, _ => { }, default);
+        if (!retried.SequenceEqual(failed.Select(f => f.Job)) || remaining.Count != 0 || batch.Available != 3)
+            throw new Exception("Retry must fetch only failed jobs, including duplicate deck titles.");
+        Console.WriteLine("PASS offline batch failures and selective retry.");
         using var stream = await Slides.Render(doc, 1, 800);
         using var buffer = stream.AsStreamForRead();
         using var image = new Bitmap(buffer);

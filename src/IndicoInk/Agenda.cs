@@ -655,34 +655,28 @@ public sealed partial class MainWindow
     private async Task Bulk(CancellationToken ct)
     {
         var ev = conference!;
-        var jobs = (
-            from t in ev.Talks
-            where !t.Archived
-            from m in t.Materials
-            where m.IsSlide && !m.Archived
-            select (t, m)
-        ).ToList();
-        var failures = new List<string>();
-        for (int i = 0; i < jobs.Count; i++)
+        var batch = new DownloadBatch(ev);
+        var version = navigationVersion;
+        while (version == navigationVersion)
         {
-            ct.ThrowIfCancellationRequested();
-            var (t, m) = jobs[i];
-            Report($"Downloading {i + 1} of {jobs.Count} · {m.Title}");
-            try
+            var failures = await batch.Attempt(job => WithKey(() =>
+                Decks.Fetch(new(ev.Url, job.Talk.Id, job.Deck.Url), job.Deck, ct)), Report, ct);
+            if (version != navigationVersion) return;
+            if (failures.Count == 0)
             {
-                await WithKey(() => Decks.Fetch(new(ev.Url, t.Id, m.Url), m, ct));
+                Report($"{batch.Total} slide decks available offline.");
+                return;
             }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                failures.Add(m.Title + " · " + ex.Message);
-            }
+            var summary = $"{batch.Available}/{batch.Total} decks available offline.";
+            Report(summary);
+            var list = Column(Label(summary));
+            foreach (var failure in failures)
+                list.Children.Add(Column(Label(failure.Job.Talk.Title + " · " + failure.Job.Deck.Title, 16),
+                    Caption(failure.Message)));
+            var details = Scroll(list);
+            details.MaxHeight = Math.Max(120, root.ActualHeight * .5);
+            if (!await Dialog("Downloads failed", details, "Retry failed", "Close")) return;
         }
-        if (failures.Count > 0)
-            throw new IOException(
-                $"{jobs.Count - failures.Count}/{jobs.Count} decks available offline. "
-                    + failures[0]
-            );
-        Report($"{jobs.Count} slide decks available offline.");
     }
 
     private async Task OpenWorkspace(Talk t, Material? material, CancellationToken ct,

@@ -100,6 +100,9 @@ public sealed partial class MainWindow : Window
         waitPanel.Margin = new Thickness(16);
         activityCancel.HorizontalAlignment = HorizontalAlignment.Center;
         activityText.TextAlignment = TextAlignment.Center;
+        activityText.MaxLines = 3;
+        activityText.TextTrimming = TextTrimming.CharacterEllipsis;
+        status.TextTrimming = TextTrimming.CharacterEllipsis;
         Named(activityCancel, "Cancel operation");
         activityCancel.Click += (_, _) =>
         {
@@ -281,6 +284,7 @@ public sealed partial class MainWindow : Window
 
     internal void Report(string message)
     {
+        status.MaxLines = cancel.Visibility == Visibility.Visible ? 3 : 0;
         status.Text = message;
         feedback.Visibility = message.Length > 0 || retry.Visibility == Visibility.Visible
             || cancel.Visibility == Visibility.Visible ? Visibility.Visible : Visibility.Collapsed;
@@ -428,6 +432,7 @@ public sealed partial class MainWindow : Window
             Report("Another operation is in progress.");
             return;
         }
+        var version = navigationVersion;
         using var cts = new CancellationTokenSource();
         running = cts;
         retryAction = null;
@@ -450,8 +455,11 @@ public sealed partial class MainWindow : Window
         catch (Exception e)
         {
             Report(e.Message);
-            retryAction = action;
-            retry.Visibility = Visibility.Visible;
+            if (version == navigationVersion)
+            {
+                retryAction = action;
+                retry.Visibility = Visibility.Visible;
+            }
             if (Prefs.Logging)
                 File.AppendAllText(
                     Path.Combine(Db.Folder, "indicoink.log"),
@@ -522,6 +530,8 @@ public sealed partial class MainWindow : Window
         ScheduleDeferredImport();
         libraryLoad?.Cancel();
         navigationVersion++;
+        retryAction = null;
+        retry.Visibility = Visibility.Collapsed;
         if (reader.Children.Count > 1) reader.Children.RemoveAt(0);
         reader.Visibility = Visibility.Collapsed;
         nav.Visibility = Visibility.Visible;
