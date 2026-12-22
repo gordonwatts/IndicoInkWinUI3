@@ -247,6 +247,7 @@ public sealed partial class MainWindow
                 list.ElementPrepared += (_, e) => ((ContentControl)e.Element).Content = Card(entries[e.Index]);
                 var saved = listPositions.GetValueOrDefault(listKey);
                 var view = RestoredList(list, restoreList ?? saved.Offset);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(view, "TalkList");
                 // Sync refreshes pass the live scroll offset. On return from an action,
                 // anchor the same card even when new annotations change row heights.
                 if (restoreList == null && listPositions.Remove(listKey))
@@ -260,8 +261,10 @@ public sealed partial class MainWindow
                             view.UpdateLayout();
                             if (item is not ContentControl { Content: Border surface } || !surface.IsLoaded)
                                 return;
-                            var top = surface.TransformToVisual(view).TransformPoint(default).Y;
-                            view.ChangeView(null, Math.Max(0, view.VerticalOffset + top - saved.Top), null, true);
+                            // ChangeView can update VerticalOffset before the viewport transform
+                            // catches up. Measure in content coordinates to avoid applying it twice.
+                            var top = surface.TransformToVisual(list).TransformPoint(default).Y;
+                            view.ChangeView(null, Math.Max(0, top - saved.Top), null, true);
                         });
                 }
                 results.Content = view;
