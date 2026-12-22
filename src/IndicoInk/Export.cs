@@ -1,6 +1,5 @@
 using System.Drawing;
 using System.Net;
-using System.Text;
 using IndicoInk.Core;
 using Windows.Data.Pdf;
 
@@ -39,7 +38,6 @@ public sealed partial class MainWindow
     internal async Task WriteMarkdown(Conference ev, Talk? only, string path, CancellationToken ct)
     {
         var books = Db.Annotated(ev.Url);
-        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
         static string Escape(string value) =>
             value
                 .Replace("\\", "\\\\")
@@ -48,9 +46,9 @@ public sealed partial class MainWindow
                 .Replace("\r", " ")
                 .Replace("\n", " ");
         static string Link(string value) => "<" + value.Replace(">", "%3E") + ">";
-        try
-        {
-            await using (var output = new StreamWriter(temp, false, new UTF8Encoding(false)))
+        await DesktopSave.Markdown(
+            path,
+            async output =>
             {
                 await output.WriteLineAsync(
                     $"# {Escape(ev.Title)}\n\n- [Conference URL]({Link(ev.Url)})\n- Conference dates: {ev.Dates}\n- Exported at: {DateTimeOffset.Now:g}\n"
@@ -125,14 +123,9 @@ public sealed partial class MainWindow
                         }
                     }
                 }
-            }
-            ct.ThrowIfCancellationRequested();
-            File.Move(temp, path, true);
-        }
-        finally
-        {
-            File.Delete(temp);
-        }
+            },
+            ct
+        );
     }
 
     internal static async Task<byte[]> RenderMarks(PdfDocument? pdf, int page, List<Mark> marks, List<string> overflow)
