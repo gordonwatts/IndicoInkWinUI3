@@ -15,16 +15,39 @@ internal sealed partial class Workspace
         IsChecked = false,
     };
     private readonly HashSet<int> builds = [];
+    private bool buildsPending;
 
-    private void ApplyBuilds()
+    private bool FilteredBuild(int page) =>
+        allPages.IsChecked != true && builds.Contains(page) && !annotated.Contains(page);
+
+    internal void PointerEnded()
     {
+        if (buildsPending) Queue();
+    }
+
+    private void ApplyBuilds(bool preservePosition = true)
+    {
+        if (pages.Any(p => p.HasPointer))
+        {
+            buildsPending = true;
+            return;
+        }
+        buildsPending = false;
+        // Include the space occupied by the navigator and spacing between pages.
+        // Capturing the fraction before reflow preserves partial slides at any zoom.
+        var fraction = preservePosition && restored && scroll.VerticalOffset > 0
+            ? PageFraction() : (double?)null;
         foreach (var p in pages)
-            p.Frame.Visibility =
-                builds.Contains(p.Number) && allPages.IsChecked != true
-                && !annotated.Contains(p.Number)
-                    ? Visibility.Collapsed
-                    : Visibility.Visible;
+            p.Frame.Visibility = p.Number != current && FilteredBuild(p.Number)
+                ? Visibility.Collapsed : Visibility.Visible;
+        if (fraction.HasValue)
+        {
+            Root.UpdateLayout();
+            var top = PageTop(current) + fraction.Value * pages[current - 1].Frame.Height;
+            scroll.ChangeView(null, Math.Max(0, top * scroll.ZoomFactor), null, true);
+        }
         if (pageMenu.IsOpen) ListPages();
+        updatePageLabel?.Invoke();
         Queue();
     }
 
@@ -68,11 +91,13 @@ internal sealed partial class Workspace
             builds.UnionWith(known);
             allPages.Visibility = known.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
             allPages.Content = $"Show {known.Length} incremental build(s)";
-            // Keep the page the attendee was reading on screen when filtering completes.
-            var visible = current;
-            ApplyBuilds();
+            // Refresh identifies the actual slide after the last scroll event.
+            // Do not jump back to the previous page or to the top of a slide.
             if (builds.Count > 0)
-                Go(visible);
+            {
+                buildsPending = true;
+                Queue();
+            }
         }
         catch (Exception ex)
         {

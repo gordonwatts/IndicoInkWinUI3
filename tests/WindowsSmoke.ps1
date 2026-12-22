@@ -213,6 +213,22 @@ try {
             Invoke-Element $middle
             Start-Sleep -Milliseconds 1000
             $null=Find-Control 'Slide 20 / 96'
+            Assert-Visible 'Slide tools and navigation'
+            Add-Type -AssemblyName System.Windows.Forms
+            [Microsoft.VisualBasic.Interaction]::AppActivate($proc.Id)
+            foreach($from in 20,21){
+                $to=41-$from
+                Invoke-Control 'Slide tools and navigation'
+                Invoke-Control "Slide $from / 96"
+                $builds=Find-Control 'Show 2 incremental build(s)'
+                if($builds.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){
+                    throw "Selecting slide $from revealed all builds."
+                }
+                $pageNumber=Find-Control 'Page number'
+                $pageNumber.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue($to)
+                $null=Find-Control "Slide $to / 96"
+                Send-TestKey '{ESC}'
+            }
             Invoke-Control 'Talk actions'
             Invoke-Control 'Full screen (F11)'
             $null=Find-Control 'Exit full screen'

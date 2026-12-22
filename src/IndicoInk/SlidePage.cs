@@ -25,6 +25,7 @@ internal sealed partial class SlidePage
     private readonly Dictionary<string, List<FrameworkElement>> visuals = [];
     private uint loadedWidth;
     private uint? pointer;
+    internal bool HasPointer => pointer.HasValue;
     private bool penContact;
     private List<Sample> points = [];
     private readonly List<Edit> erased = [];
@@ -451,6 +452,7 @@ internal sealed partial class SlidePage
     private void Finish()
     {
         pointer = null;
+        workspace.PointerEnded();
         EndPenContact();
         placing = false;
         if (pendingTap != null) points.Clear();

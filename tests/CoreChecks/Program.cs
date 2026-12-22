@@ -95,7 +95,14 @@ if (args is ["--seed" or "--seed-navigator", var folder, var pdf])
     File.Copy(pdf, target, true);
     if (args[0] == "--seed-navigator")
     {
-        var deck = store.Open(new(meeting.Url, session.Id, fixture.Url));
+        var key = new Book(meeting.Url, session.Id, fixture.Url);
+        store.BindCachedBook(key, target, await Library.PdfHash(target, default), adoptLegacy: true);
+        var stamp = new FileInfo(store.CachePath(key));
+        // Two consecutive builds let the smoke test distinguish a targeted
+        // reveal from accidentally turning on every page.
+        store.Setting("builds/" + Links.Hash(stamp.FullName + stamp.Length + "|" + stamp.LastWriteTimeUtc.Ticks),
+            new[] { 20, 21 });
+        var deck = store.Open(key);
         foreach (var page in new[] { 1, 96 })
             store.Change(deck, [new(page, null, new Mark(Mark.NewId(), "#111111", 2,
                 [new(.2f, .3f)], $"Slide {page} note"))]);
