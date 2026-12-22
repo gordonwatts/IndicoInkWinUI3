@@ -707,6 +707,26 @@ try {
         Assert-Visible $name
     }
     Capture-Review 'slides-compact'
+    foreach($width in 1200,740){
+        Set-TestSize $width 800
+        foreach($tool in 'Text','Eraser','Pan','Pen'){
+            Invoke-Control $tool
+            $color=switch($tool){'Text'{'Text note color'} 'Pen'{'Pen color'} default{'Annotation color'}}
+            $boxes=@{}
+            foreach($name in 'Back to agenda','Slide tools and navigation','Notebook','Export talk notes…','Talk actions','Pen','Text','Eraser','Pan',$color,'Pen thickness'){
+                $box=(Find-Control $name).Current.BoundingRectangle
+                $boxes[$name]=$box
+                $anchor=if($width -eq 740 -and $boxes.ContainsKey('Pen')){$boxes['Pen']}else{$boxes['Back to agenda']}
+                if($box.IsEmpty -or [Math]::Abs($box.Top-$anchor.Top) -gt 2 -or [Math]::Abs($box.Bottom-$anchor.Bottom) -gt 2){
+                    throw "Misaligned $name at width $width with $tool selected."
+                }
+            }
+            foreach($name in 'Back to agenda','Talk actions','Text','Eraser','Pan'){
+                if([Math]::Abs($boxes[$name].Width-$boxes['Pen'].Width) -gt 2){throw "Unexpected icon width for $name."}
+            }
+            if([Math]::Abs($boxes[$color].Width-$boxes['Pen thickness'].Width) -gt 2){throw 'Pen menu widths differ.'}
+        }
+    }
     $all=Find-Control 'SlideNumbers' -ById
     $number=$all.FindFirst([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Slide 2'))
     if(!$number){throw 'Missing slide 2 in the persistent navigator.'}

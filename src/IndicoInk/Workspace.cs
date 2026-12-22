@@ -222,6 +222,15 @@ internal sealed partial class Workspace : IDisposable
                 Jump((int)e.NewValue);
         };
         var heading = Label(Talk.Title, 18);
+        static void SizeCommand(Control button, double? width = null)
+        {
+            button.Height = button.MinHeight = 44;
+            if (width.HasValue) button.Width = button.MinWidth = width.Value;
+            button.Padding = new Thickness(width == 44 ? 0 : 10, 0, width == 44 ? 0 : 10, 0);
+            button.HorizontalContentAlignment = HorizontalAlignment.Center;
+            button.VerticalContentAlignment = VerticalAlignment.Center;
+            button.VerticalAlignment = VerticalAlignment.Center;
+        }
         heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
         heading.TextTrimming = TextTrimming.CharacterEllipsis;
         heading.MaxLines = 2;
@@ -248,6 +257,7 @@ internal sealed partial class Workspace : IDisposable
         if (material != null && Talk.Materials.Count(m => m.IsSlide) > 1)
         {
             var selector = Host.DeckPicker(Talk, material, material.Title);
+            SizeCommand(selector);
             var identity = Column(heading, selector);
             identity.Spacing = 0;
             Grid.SetColumn(identity, 1);
@@ -257,7 +267,22 @@ internal sealed partial class Workspace : IDisposable
             header.Children.Add(heading);
         Grid.SetColumn(actions, 2);
         header.Children.Add(actions);
-        header.SizeChanged += (_, e) => actions.MaxWidth = Math.Max(160, e.NewSize.Width - 210);
+        back.Spacing = 4;
+        back.VerticalAlignment = actions.VerticalAlignment = VerticalAlignment.Center;
+        SizeCommand((Button)back.Children[0], 44);
+        foreach (Button action in actions.Children)
+            SizeCommand(action, action.Content is SymbolIcon ? 44 : null);
+        header.RowSpacing = 4;
+        header.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        header.RowDefinitions.Add(new() { Height = GridLength.Auto });
+        header.SizeChanged += (_, e) =>
+        {
+            bool stacked = e.NewSize.Width < 720;
+            Grid.SetColumn(actions, stacked ? 0 : header.ColumnDefinitions.Count - 1);
+            Grid.SetColumnSpan(actions, stacked ? header.ColumnDefinitions.Count : 1);
+            Grid.SetRow(actions, stacked ? 1 : 0);
+            actions.MaxWidth = Math.Max(1, e.NewSize.Width - (stacked ? 0 : 290));
+        };
 
         var navigate = new Button { Content = "Pages" };
         var navigation = Column(Tools(IconButton(Symbol.Home, "First page", () => Go(1)),
@@ -371,27 +396,30 @@ internal sealed partial class Workspace : IDisposable
             {
                 var button = toolButtons[name];
                 button.Content = new FontIcon { Glyph = glyph, FontSize = 16 };
-                button.Padding = new Thickness(6, 4, 6, 4);
+                SizeCommand(button, 44);
             }
-            colors.Padding = width.Padding = new Thickness(6, 4, 6, 4);
-            var strip = Surface(Row(tools, pens), 0);
+            SizeCommand(colors, 72);
+            SizeCommand(width, 72);
+            var drawing = Row(tools, pens);
+            drawing.Spacing = tools.Spacing = pens.Spacing = 4;
+            var strip = Surface(drawing, 5);
             strip.Style = UiStyle("ReaderToolsSurface");
             strip.HorizontalAlignment = HorizontalAlignment.Left;
-            strip.VerticalAlignment = VerticalAlignment.Top;
+            strip.VerticalAlignment = VerticalAlignment.Center;
             header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             Grid.SetColumn(actions, 3);
             Grid.SetColumn(strip, 2);
             header.Children.Add(strip);
             header.RowDefinitions.Add(new() { Height = GridLength.Auto });
-            header.RowDefinitions.Add(new() { Height = GridLength.Auto });
             header.SizeChanged += (_, e) =>
             {
-                bool narrow = e.NewSize.Width < 760;
+                bool narrow = e.NewSize.Width < 1100;
                 Grid.SetColumn(strip, narrow ? 0 : 2);
-                Grid.SetRow(strip, narrow ? 1 : 0);
+                Grid.SetRow(strip, narrow ? 2 : 0);
                 Grid.SetColumnSpan(strip, narrow ? 4 : 1);
             };
             var reading = ReadingPane(bar, back, out var toggleTools);
+            SizeCommand((Button)back.Children[1]);
             var fullTools = FullscreenAction(Named(Btn("Tools", toggleTools), "Full screen slide tools"));
             fullTools.Margin = new Thickness(0, 0, 52, 0);
             content = reading;
@@ -411,6 +439,7 @@ internal sealed partial class Workspace : IDisposable
             }
             placeDrawingTools = full =>
             {
+                strip.VerticalAlignment = full ? VerticalAlignment.Top : VerticalAlignment.Center;
                 if (full)
                 {
                     header.Children.Remove(strip);
