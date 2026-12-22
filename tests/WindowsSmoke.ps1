@@ -1,4 +1,4 @@
-param([string]$Configuration='Debug', [switch]$Pointer, [switch]$Digitizer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink, [switch]$LongNavigator, [switch]$KeyboardNavigator, [switch]$ListPosition)
+param([string]$Configuration='Debug', [switch]$Pointer, [switch]$Digitizer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink, [switch]$LongNavigator, [switch]$KeyboardNavigator, [switch]$ListPosition, [switch]$DownloadRetry)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -Path "$PSScriptRoot/SmokePointer.cs"
@@ -27,7 +27,7 @@ if($BrowserLink){
 }
 $seedMode='--seed'
 if($ListPosition){$seedMode='--seed-list'}
-if($LongNavigator -or $KeyboardNavigator){
+if($LongNavigator -or $KeyboardNavigator -or $DownloadRetry){
     $null=New-Item -ItemType Directory -Force $env:INDICOINK_NATIVE_DATA
     foreach($assembly in Get-ChildItem (Split-Path $app) -Filter 'UglyToad.PdfPig*.dll'){
         [void][Reflection.Assembly]::LoadFrom($assembly.FullName)
@@ -38,7 +38,7 @@ if($LongNavigator -or $KeyboardNavigator){
     [IO.File]::WriteAllBytes($seedPdf,$doc.Build())
     $doc.Dispose()
     $seedMode='--seed-navigator'
-    if($LongNavigator){
+    if($LongNavigator -or $DownloadRetry){
         $listener=[Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback,0)
         $listener.Start()
         $env:INDICOINK_TEST_DECK="http://127.0.0.1:$($listener.LocalEndpoint.Port)/supplement.pdf"
@@ -47,7 +47,7 @@ if($LongNavigator -or $KeyboardNavigator){
 & $checks $seedMode $env:INDICOINK_NATIVE_DATA $seedPdf
 if($LASTEXITCODE){throw "Fixture initialization failed"}
 function Open-TestWindow {
-    $style=if($KeyboardNavigator){'Normal'}else{'Hidden'}
+    $style=if($KeyboardNavigator -or $DownloadRetry){'Normal'}else{'Hidden'}
     $script:proc=Start-Process $app -PassThru -WindowStyle $style
     for($i=0;$i -lt 100;$i++){
         $proc.Refresh()
@@ -222,7 +222,7 @@ try {
         }
         return
     }
-    if($LongNavigator -or $KeyboardNavigator){
+    if($LongNavigator -or $KeyboardNavigator -or $DownloadRetry){
         function Send-TestKey($key){
             if([SmokePointer]::GetForegroundWindow() -ne $proc.MainWindowHandle){throw "Test window lost keyboard focus before $key. No key was sent."}
             [System.Windows.Forms.SendKeys]::SendWait($key)
@@ -234,6 +234,45 @@ try {
                 Send-TestKey '{TAB}'
             }
             throw "Could not reach $name using Tab."
+        }
+        if($DownloadRetry){
+            Add-Type -AssemblyName System.Windows.Forms
+            [Microsoft.VisualBasic.Interaction]::AppActivate($proc.Id)
+            Set-TestSize 579 405
+            Invoke-Control 'Open agenda for Native test conference'
+            Invoke-Control 'Conference actions'
+            $request=$listener.AcceptTcpClientAsync()
+            Invoke-Control 'Download talks'
+            foreach($attempt in 1,2){
+                if(!$request.Wait(5000)){throw "Download attempt $attempt never started."}
+                $client=$request.Result
+                try {
+                    $stream=$client.GetStream()
+                    $stream.ReadTimeout=5000
+                    $reader=[IO.StreamReader]::new($stream)
+                    while($reader.ReadLine()){}
+                    # Fail immediately the first time, then hold the retry for the wait overlay.
+                    if($attempt -eq 2){Assert-Visible 'Cancel operation'}
+                    $stream.Write([Text.Encoding]::ASCII.GetBytes("HTTP/1.1 503 Unavailable`r`nContent-Length: 0`r`nConnection: close`r`n`r`n"))
+                } finally {$client.Dispose()}
+                $null=Find-Control 'Retry failed'
+                Start-Sleep -Milliseconds 900 # The delayed overlay must not steal focus.
+                foreach($key in '{TAB}','+{TAB}'){
+                    Send-TestKey $key
+                    $focus=[System.Windows.Automation.AutomationElement]::FocusedElement.Current.Name
+                    if($focus -notin 'Retry failed','Close'){throw "Dialog lost keyboard focus to '$focus'."}
+                }
+                if($attempt -eq 1){
+                    Tab-To 'Retry failed'
+                    $request=$listener.AcceptTcpClientAsync()
+                    Send-TestKey '{ENTER}'
+                } else {
+                    Send-TestKey '{ESC}'
+                    $null=Find-Control 'Tracking workshop'
+                }
+            }
+            Write-Output 'PASS download failure dialog keeps keyboard focus and Enter retries the failed deck.'
+            return
         }
         if($KeyboardNavigator){
             Add-Type -AssemblyName System.Windows.Forms

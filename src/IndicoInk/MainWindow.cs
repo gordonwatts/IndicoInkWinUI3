@@ -296,7 +296,7 @@ public sealed partial class MainWindow : Window
         var k = new KeyboardAccelerator { Key = key, Modifiers = mods };
         k.Invoked += (_, e) =>
         {
-            if (activity.Visibility != Visibility.Visible) action();
+            if (dialogs.CurrentCount != 0 && activity.Visibility != Visibility.Visible) action();
             e.Handled = true;
         };
         shell.KeyboardAccelerators.Add(k);
@@ -317,6 +317,9 @@ public sealed partial class MainWindow : Window
         var timer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
         void ShowActivity(object? sender, object e)
         {
+            // A prompt can open before the first tick. Leave focus in the dialog
+            // and keep the timer running in case a retry takes long enough to need it.
+            if (dialogs.CurrentCount == 0) return;
             timer.Stop();
             shown = true;
             visibleOperations.Add(operation);
