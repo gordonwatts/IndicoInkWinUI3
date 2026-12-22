@@ -59,7 +59,8 @@ public sealed partial class MainWindow
         var dates = new ComboBox
         {
             SelectedIndex = -1,
-            MinWidth = 135,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemTemplate = (DataTemplate)Application.Current.Resources["ConferenceDayTemplate"],
         };
         var annotatedDays = displayTalks.Where(t => counts.ContainsKey(t.Id)).Select(t => t.Day).ToHashSet();
         foreach (var date in days)
@@ -68,7 +69,7 @@ public sealed partial class MainWindow
                 ? parsed.ToString("dddd, MMM d, yyyy") : date;
             if (annotatedDays.Contains(date))
                 label += " · Annotated";
-            dates.Items.Add(new ComboBoxItem { Content = label, Tag = date });
+            dates.Items.Add(label);
         }
         dates.SelectedIndex = days.IndexOf(day);
         var resultCount = Label("", 13);
@@ -444,7 +445,7 @@ public sealed partial class MainWindow
             }
             dates.SelectionChanged += (_, _) =>
             {
-                day = (dates.SelectedItem as ComboBoxItem)?.Tag as string ?? "";
+                day = dates.SelectedIndex < 0 ? "" : days[dates.SelectedIndex];
                 DayButtons();
                 Populate();
             };
@@ -459,7 +460,17 @@ public sealed partial class MainWindow
             top.Spacing = 5;
             top.Children.Add(Caption(string.Join("  ·  ", new[] { ev.Dates,
                 localTime ? TimeZoneInfo.Local.StandardName : ev.Zone }.Where(v => v.Length > 0))));
-            top.Children.Add(Tools(Row(previous, dates, next), zone, filter, source, resultCount));
+            // Reserve both arrows before measuring the potentially long annotated date.
+            var dayPicker = new Grid { ColumnSpacing = 8 };
+            dayPicker.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            dayPicker.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            dayPicker.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            Grid.SetColumn(dates, 1);
+            Grid.SetColumn(next, 2);
+            dayPicker.Children.Add(previous);
+            dayPicker.Children.Add(dates);
+            dayPicker.Children.Add(next);
+            top.Children.Add(Tools(dayPicker, zone, filter, source, resultCount));
         }
         else if (name == "Search")
         {
