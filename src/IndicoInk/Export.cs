@@ -89,7 +89,8 @@ public sealed partial class MainWindow
                             string label = (book.IsNotebook ? "Note page " : "Slide ") + p;
                             Report("Exporting " + t.Title + " · " + label);
                             var marks = Db.Marks(id, p);
-                            byte[] bytes = await RenderMarks(pdf, p, marks);
+                            var overflow = new List<string>();
+                            byte[] bytes = await RenderMarks(pdf, p, marks, overflow);
                             await output.WriteLineAsync($"### {label}\n");
                             bool unavailable = pdf != null && !Slides.HasPage(pdf, p);
                             if (unavailable)
@@ -101,7 +102,7 @@ public sealed partial class MainWindow
                             else if (book.IsNotebook && Db.Reference(id, p) is int slide)
                                 await output.WriteLineAsync($"- Reference slide: {slide}\n");
                             await output.WriteLineAsync(
-                                $"![{label}](data:image/png;base64,{Convert.ToBase64String(bytes)})\n"
+                                $"![{label}](data:image/png;base64,{Convert.ToBase64String(bytes)})\n{Artwork.FullNotes(overflow)}"
                             );
                             if (unavailable) continue;
                             foreach (var l in linkReader.Page(p))
@@ -124,7 +125,7 @@ public sealed partial class MainWindow
         }
     }
 
-    internal static async Task<byte[]> RenderMarks(PdfDocument? pdf, int page, List<Mark> marks)
+    internal static async Task<byte[]> RenderMarks(PdfDocument? pdf, int page, List<Mark> marks, List<string> overflow)
     {
         const int width = 1600;
         if (pdf != null && !Slides.HasPage(pdf, page))
@@ -132,6 +133,6 @@ public sealed partial class MainWindow
         using var stream = pdf == null ? null : await Slides.Render(pdf, page, width);
         using var source = stream?.AsStreamForRead();
         using var slide = source == null ? null : new Bitmap(source);
-        return Artwork.ExportPng(slide, marks, width);
+        return Artwork.ExportPng(slide, marks, width, overflow);
     }
 }

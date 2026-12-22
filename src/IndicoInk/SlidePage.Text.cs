@@ -93,13 +93,15 @@ internal sealed partial class SlidePage
             editing.FinishText(true);
             return;
         }
-        float x = (float)Math.Clamp(point.X / Frame.Width, 0, .88);
-        float y = (float)Math.Clamp(point.Y / Frame.Height, 0, Math.Max(0, 1 - 40 / Frame.Height));
-        var draft = new Mark(Mark.NewId(), workspace.Color, 1, [new(x, y)], "", Math.Min(.26f, 1 - x));
+        float x = (float)Math.Clamp(point.X / Frame.Width, 0, 1);
+        float y = (float)Math.Clamp(point.Y / Frame.Height, 0, 1);
+        var draft = new Mark(Mark.NewId(), workspace.Color, 1, [new(x, y)], "", .26f);
         var card = new NoteCard(this, null, draft);
         notes!.Children.Add(card);
         EditNote(card);
     }
+
+    internal void RefitEditor() => activeNote?.Position();
 
     private void EditNote(NoteCard card)
     {
@@ -116,9 +118,9 @@ internal sealed partial class SlidePage
         if (card == null) return;
         activeNote = null;
         workspace.TextPage = null;
-        var text = card.Editor!.Text.ReplaceLineEndings("\n").Trim();
+        var text = card.Editor!.Text.ReplaceLineEndings("\n");
         if (card.Original == null) notes!.Children.Remove(card);
-        if (save && text.Length > 0)
+        if (save && !string.IsNullOrWhiteSpace(text))
         {
             var next = card.Draft with { Text = text };
             if (card.Original != next)
@@ -137,10 +139,8 @@ internal sealed partial class SlidePage
         internal Mark Draft { get; private set; }
         internal TextBox? Editor { get; private set; }
         internal bool Dragging { get; private set; }
-        private readonly Thumb move, resize;
-        private readonly Button delete;
         private FrameworkElement? body;
-        private bool hovered;
+        private ScrollViewer? commands;
 
         internal NoteCard(SlidePage page, Mark? original, Mark draft)
         {
@@ -153,46 +153,78 @@ internal sealed partial class SlidePage
             var paper = Artwork.NotePaper(System.Drawing.ColorTranslator.FromHtml(draft.Color));
             Background = new SolidColorBrush(Windows.UI.Color.FromArgb(255, paper.R, paper.G, paper.B));
             IsHitTestVisible = page.workspace.Tool != "Eraser";
-            foreach (var width in new[] { GridLength.Auto, new GridLength(1, GridUnitType.Star), GridLength.Auto, GridLength.Auto })
-                ColumnDefinitions.Add(new() { Width = width });
-            move = Handle("Drag", "⠿", false);
-            resize = Handle("Resize", "↔", true);
-            delete = new Button
+            RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
+            RowDefinitions.Add(new() { Height = GridLength.Auto });
+            SizeChanged += (_, _) =>
             {
-                Content = new FontIcon { Glyph = "\uE74D", FontSize = 12 }, MinWidth = 0,
-                Padding = new Thickness(2), Width = 22, Height = 24, VerticalAlignment = VerticalAlignment.Top
+                Position();
+                if (Editor != null && !Dragging)
+                    DispatcherQueue.TryEnqueue(() =>
+                    {
+                        if (Editor != null && page.activeNote == this)
+                            StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
+                    });
             };
-            MainWindow.Named(delete, "Delete note on " + page.PageName);
-            delete.Click += (_, _) =>
-            {
-                if (Original == null) return;
-                if (page.activeNote == this) page.FinishText(false);
-                page.Commit([new(page.Number, Original, null)]);
-            };
-            Children.Add(move);
-            SetColumn(delete, 2);
-            Children.Add(delete);
-            SetColumn(resize, 3);
-            Children.Add(resize);
-            PointerEntered += (_, _) => { hovered = true; Reveal(); };
-            PointerExited += (_, _) => { hovered = false; Reveal(); };
-            GotFocus += (_, _) => Reveal();
             LostFocus += (_, _) => DispatcherQueue.TryEnqueue(() =>
             {
                 if (Editor != null && page.activeNote == this && !Dragging && !ContainsFocus())
                     page.FinishText(true);
-                Reveal();
             });
-            Position();
+        }
+
+        private ScrollViewer EditCommands()
+        {
+            var row = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 4 };
+            Button ActionButton(string name, Action action)
+            {
+                var button = new Button { Content = name, MinHeight = 40, Padding = new Thickness(6, 2, 6, 2) };
+                button.Click += (_, _) => action();
+                row.Children.Add(button);
+                return MainWindow.Named(button, name + " note on " + page.PageName);
+            }
+            if (Original != null)
+            {
+                var delete = ActionButton("Delete", () =>
+                {
+                    page.FinishText(false);
+                    page.Commit([new(page.Number, Original, null)]);
+                });
+                delete.Content = new FontIcon { Glyph = "\uE74D", FontSize = 16 };
+                delete.Width = 40;
+            }
+            row.Children.Add(Handle("Drag", "⠿", false));
+            ActionButton("Cancel", () => page.FinishText(false));
+            ActionButton("Done", () => page.FinishText(true));
+            row.Children.Add(Handle("Resize", "↔", true));
+            return new ScrollViewer
+            {
+                Content = row, HorizontalScrollMode = ScrollMode.Enabled,
+                HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
+                VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            };
         }
 
         internal void Position()
         {
-            Width = Math.Max(1, Draft.TextWidth * page.Frame.Width);
-            if (body is Button { Content: TextBlock text })
-                text.FontSize = Math.Max(10, .019 * page.Frame.Width);
-            Canvas.SetLeft(this, Draft.Points[0].X * page.Frame.Width);
-            Canvas.SetTop(this, Draft.Points[0].Y * page.Frame.Height);
+            double w = page.Frame.Width, h = page.Frame.Height;
+            if (!(w > 0 && h > 0)) return;
+            Width = Math.Min(w, Math.Max(Editor == null ? 1 : 256, Draft.TextWidth * w));
+            var viewport = page.workspace.EditorViewportHeight;
+            MaxHeight = Editor == null || viewport <= 0 ? h : Math.Min(h, Math.Max(48, viewport - 12));
+            if (body is ScrollViewer { Content: Button { Content: TextBlock text } } saved)
+            {
+                text.FontSize = Math.Max(10, .019 * w);
+                saved.MaxHeight = Math.Max(1, h - 2);
+            }
+            if (Editor != null)
+            {
+                Editor.MaxHeight = Math.Max(1, MaxHeight - Math.Max(44, commands?.ActualHeight ?? 0) - 2);
+                Editor.MinHeight = Math.Min(76, Editor.MaxHeight);
+            }
+            // Re-evaluate after text wrapping, a pane resize or a keyboard layout change.
+            var at = Draft.Points[0];
+            Canvas.SetLeft(this, Math.Clamp(at.X * w, 0, Math.Max(0, w - Width)));
+            Canvas.SetTop(this, Math.Clamp(at.Y * h, 0, Math.Max(0, h - ActualHeight)));
         }
 
         private bool ContainsFocus()
@@ -207,19 +239,11 @@ internal sealed partial class SlidePage
             return false;
         }
 
-        private void Reveal()
-        {
-            bool show = hovered || Editor != null || ContainsFocus();
-            move.Opacity = delete.Opacity = show ? 1 : 0;
-            move.Visibility = delete.Visibility = Original == null ? Visibility.Collapsed : Visibility.Visible;
-            resize.Visibility = Editor != null ? Visibility.Visible : Visibility.Collapsed;
-        }
-
         private Thumb Handle(string name, string glyph, bool sizing)
         {
             var thumb = MainWindow.Named(new Thumb
             {
-                Width = 18, MinHeight = 24, IsTabStop = true,
+                Width = 40, Height = 40, IsTabStop = true,
                 Template = (ControlTemplate)Microsoft.UI.Xaml.Markup.XamlReader.Load(
                     $"""<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Thumb"><Grid Background="Transparent"><TextBlock Text="{glyph}" Foreground="DimGray" HorizontalAlignment="Center" VerticalAlignment="Center"/></Grid></ControlTemplate>""")
             }, name + " note on " + page.PageName);
@@ -228,15 +252,13 @@ internal sealed partial class SlidePage
             thumb.DragCompleted += (_, _) =>
             {
                 Dragging = false;
-                if (Editor != null) Editor.Focus(FocusState.Programmatic);
-                else SaveMove();
+                Editor?.Focus(FocusState.Programmatic);
             };
             thumb.KeyDown += (_, e) =>
             {
                 if (e.Key is not (VirtualKey.Left or VirtualKey.Right or VirtualKey.Up or VirtualKey.Down)) return;
                 Adjust(sizing, e.Key == VirtualKey.Left ? -4 : e.Key == VirtualKey.Right ? 4 : 0,
                     e.Key == VirtualKey.Up ? -4 : e.Key == VirtualKey.Down ? 4 : 0);
-                if (Editor == null) SaveMove();
                 e.Handled = true;
             };
             return thumb;
@@ -244,29 +266,30 @@ internal sealed partial class SlidePage
 
         private void Adjust(bool sizing, double dx, double dy)
         {
-            var at = Draft.Points[0];
+            double w = page.Frame.Width, h = page.Frame.Height;
+            if (!(w > 0 && h > 0)) return;
             if (sizing)
-                Draft = Draft with { TextWidth = (float)Math.Clamp(Draft.TextWidth + dx / page.Frame.Width,
-                    .12, Math.Max(.12, Math.Min(.8, 1 - at.X))) };
+                Draft = Draft with { TextWidth = (float)Math.Clamp((Width + dx) / w, .12, 1) };
             else
-                Draft = Draft with { Points = [new((float)Math.Clamp(at.X + dx / page.Frame.Width, 0, Math.Max(0, 1 - Draft.TextWidth)),
-                    (float)Math.Clamp(at.Y + dy / page.Frame.Height, 0, .98))] };
+                Draft = Draft with { Points = [new(
+                    (float)Math.Clamp((Canvas.GetLeft(this) + dx) / w, 0, Math.Max(0, 1 - Width / w)),
+                    (float)Math.Clamp((Canvas.GetTop(this) + dy) / h, 0, Math.Max(0, 1 - ActualHeight / h)))] };
             Position();
-        }
-
-        private void SaveMove()
-        {
-            if (Original != null && Original != Draft)
-                page.Commit([new(page.Number, Original, Draft)]);
         }
 
         private void Body(FrameworkElement element)
         {
             if (body != null) Children.Remove(body);
+            if (commands != null) Children.Remove(commands);
             body = element;
-            SetColumn(element, 1);
             Children.Add(element);
-            Reveal();
+            commands = Editor == null ? null : EditCommands();
+            if (commands != null)
+            {
+                SetRow(commands, 1);
+                Children.Add(commands);
+            }
+            Position();
         }
 
         internal void ShowText()
@@ -283,8 +306,11 @@ internal sealed partial class SlidePage
             };
             AutomationProperties.SetName(button, Draft.Text);
             button.Click += (_, _) => page.EditNote(this);
-            Body(button);
-            Position();
+            Body(new ScrollViewer
+            {
+                Content = button, VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+                HorizontalScrollMode = ScrollMode.Disabled, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            });
         }
 
         internal void StartEditing()
@@ -303,6 +329,7 @@ internal sealed partial class SlidePage
                 e.Handled = true;
                 page.FinishText(enter);
             };
+            ScrollViewer.SetVerticalScrollBarVisibility(box, ScrollBarVisibility.Auto);
             Editor = box;
             Body(box);
             box.Focus(FocusState.Programmatic);

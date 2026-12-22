@@ -80,6 +80,19 @@ function Invoke-Control([string]$name){
     }
     Invoke-Element $el
 }
+function Invoke-SavedNote([string]$name){
+    # The enclosing scroll viewer can inherit the name before its button
+    # is available, particularly just after cancelling an edit.
+    $condition=[System.Windows.Automation.AndCondition]::new(
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name),
+        [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
+    for($i=0;$i -lt 50;$i++){
+        $button=$win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+        if($button){Invoke-Element $button;return}
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Saved note button unavailable: $name"
+}
 function Invoke-Element($el){
     $pattern=$null
     if($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$pattern.Invoke();return}
@@ -375,8 +388,11 @@ try {
         Invoke-Control 'Text'
         $paper=(Find-Control 'SlidePage1' -ById).Current.BoundingRectangle
         $roll=(Find-Control 'SlideRoll' -ById).Current.BoundingRectangle
-        $x=[int]($paper.Left+$paper.Width*.24)
-        $y=[int]($roll.Top+$roll.Height*.35)
+        # Use blank paper, away from the PDF link in the upper left.
+        $x=[int]($paper.Left+$paper.Width*.55)
+        $y=[int]($paper.Top+$paper.Height*.32)
+        $link=(Find-Control 'Slide1Link1' -ById).Current.BoundingRectangle
+        if($link.Contains([double]$x,[double]$y)){throw 'Text placement fixture overlaps a PDF link.'}
         [SmokePointer]::Click($proc.MainWindowHandle,$x,$y)
         $editor=Find-Control 'Note text on page 1'
         if(!$editor.Current.HasKeyboardFocus){throw 'Clicking the page did not focus the note editor.'}
@@ -388,6 +404,7 @@ try {
             [SmokePointer]::Stroke($proc.MainWindowHandle,[int]($grip.Left+$grip.Width/2),[int]($grip.Top+$grip.Height/2))
         }
         Drag-Handle 'Resize note on page 1'
+        for($i=0;$i -lt 10 -and $editor.Current.BoundingRectangle.Width -le $bounds.Width+10;$i++){Start-Sleep -Milliseconds 50}
         if($editor.Current.BoundingRectangle.Width -le $bounds.Width+10){throw 'Dragging the resize handle did not widen the editor.'}
         [SmokePointer]::Click($proc.MainWindowHandle,$x-25,$y+24)
         $card=Find-Control 'Gesture check'
@@ -403,7 +420,28 @@ try {
         Invoke-Control 'Undo'
         Invoke-Control 'Undo'
         if((Find-Control 'Undo').Current.IsEnabled){throw 'The gestures created extra ink or history entries.'}
-        Write-Output 'PASS pointer placement, focus, resize, blur, move in Pen and no stray ink.'
+        Invoke-Control 'Text'
+        $viewport=Find-Control 'SlideRoll' -ById
+        $scroll=$viewport.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+        $page=Find-Control 'SlidePage1' -ById
+        for($i=0;$i -lt 15 -and $page.Current.BoundingRectangle.Bottom -gt $viewport.Current.BoundingRectangle.Bottom-8;$i++){
+            $scroll.Scroll([System.Windows.Automation.ScrollAmount]::NoAmount,[System.Windows.Automation.ScrollAmount]::SmallIncrement)
+            Start-Sleep -Milliseconds 120
+        }
+        $paper=$page.Current.BoundingRectangle
+        [SmokePointer]::Click($proc.MainWindowHandle,[int]($paper.Right-48),[int]($paper.Bottom-32))
+        $editor=Find-Control 'Note text on page 1'
+        $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue(("Long line near the corner`r`n"*70)+'End')
+        Start-Sleep -Milliseconds 300
+        $paper=$page.Current.BoundingRectangle
+        foreach($label in 'Note text','Done note','Cancel note','Resize note'){
+            $bounds=(Find-Control "$label on page 1").Current.BoundingRectangle
+            if($bounds.IsEmpty -or $bounds.Right -gt $paper.Right+2 -or $bounds.Bottom -gt $paper.Bottom+2 -or
+                $bounds.Left -lt $paper.Left-2 -or $bounds.Top -lt $paper.Top-2){throw "$label outside paper at lower right. Bounds $bounds, paper $paper, viewport $($viewport.Current.BoundingRectangle)"}
+        }
+        Invoke-Control 'Cancel note on page 1'
+        if((Find-Control 'Undo').Current.IsEnabled){throw 'Cancelling an oversized note created a history entry.'}
+        Write-Output 'PASS edge placement, oversized editor controls, cancel, resize, blur, move in Pen and no stray ink.'
         return
     }
     if($BrowserLink){
@@ -581,20 +619,23 @@ try {
         (Find-Control 'Pen').SetFocus()
         $null=Find-Control 'Native export acceptance'
         Invoke-Control 'Pen'
-        Invoke-Control 'Native export acceptance'
+        Invoke-SavedNote 'Native export acceptance'
         $editor=Find-Control 'Note text on page 1'
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('   ')
         (Find-Control 'Pen').SetFocus()
-        Invoke-Control 'Native export acceptance'
+        Invoke-SavedNote 'Native export acceptance'
         $editor=Find-Control 'Note text on page 1'
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Edited note`r`nwith a second line")
         if($editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).Current.Value -notmatch 'with a second line'){throw 'The inline editor lost the second line.'}
         Capture-Review 'inline-text-edit'
-        (Find-Control 'Pen').SetFocus()
+        Invoke-Control 'Done note on page 1'
         Invoke-Control 'Undo'
         Invoke-Control 'Redo'
         $null=Find-Control 'Slide 1, annotated'
         Invoke-Control 'Show only annotated slides'
+        Invoke-SavedNote "Edited note`nwith a second line"
+        Invoke-Control 'Cancel note on page 1'
+        Invoke-SavedNote "Edited note`nwith a second line"
         Invoke-Control 'Delete note on page 1'
         $null=Find-Control 'No annotated slides yet.'
         Invoke-Control 'Undo'

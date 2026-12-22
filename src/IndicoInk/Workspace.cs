@@ -399,6 +399,7 @@ internal sealed partial class Workspace : IDisposable
         scroll.SizeChanged += (_, _) =>
         {
             SizePages();
+            TextPage?.RefitEditor();
             Queue();
         };
         scroll.ViewChanged += (_, e) =>
@@ -469,6 +470,8 @@ internal sealed partial class Workspace : IDisposable
     }
 
     internal bool IsReference => referenceStart.HasValue;
+
+    internal double EditorViewportHeight => scroll.ViewportHeight / scroll.ZoomFactor;
 
     internal Windows.Foundation.Rect RollBounds(FrameworkElement frame)
     {

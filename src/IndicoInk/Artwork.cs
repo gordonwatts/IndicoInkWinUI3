@@ -7,7 +7,7 @@ namespace IndicoInk;
 
 internal static class Artwork
 {
-    public static byte[] ExportPng(Bitmap? slide, List<Mark> marks, int width)
+    public static byte[] ExportPng(Bitmap? slide, List<Mark> marks, int width, List<string>? overflow = null)
     {
         // PDF render options use logical pixels. Use the decoded bitmap's aspect
         // ratio and map the entire source into the same pixel space as the marks.
@@ -27,7 +27,7 @@ internal static class Artwork
             }
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             foreach (var mark in marks)
-                Paint(g, mark, image.Width, image.Height);
+                Paint(g, mark, image.Width, image.Height, overflow);
         }
         using var result = new MemoryStream();
         image.Save(result, ImageFormat.Png);
@@ -68,7 +68,26 @@ internal static class Artwork
         return Color.FromArgb((3 * 255 + ink.R) / 4, (3 * 255 + ink.G) / 4, (3 * 255 + ink.B) / 4);
     }
 
-    public static void Paint(Graphics gfx, Mark m, int w, int h)
+    public static string FullNotes(IEnumerable<string> notes)
+    {
+        var markdown = new System.Text.StringBuilder();
+        foreach (var text in notes)
+        {
+            // Choose a fence that cannot be terminated by literal Markdown in the note.
+            int run = 0, longest = 0;
+            foreach (char c in text)
+            {
+                run = c == '`' ? run + 1 : 0;
+                longest = Math.Max(longest, run);
+            }
+            string fence = new('`', Math.Max(3, longest + 1));
+            markdown.Append("\n**Full note**\n\n").Append(fence).Append('\n')
+                .Append(text).Append('\n').Append(fence).Append('\n');
+        }
+        return markdown.ToString();
+    }
+
+    public static void Paint(Graphics gfx, Mark m, int w, int h, List<string>? overflow = null)
     {
         if (m.Points.Count == 0)
             return;
@@ -82,7 +101,9 @@ internal static class Artwork
             var padding = Math.Min(8f, width / 5);
             var innerWidth = Math.Max(1, width - 2 * padding);
             var textSize = gfx.MeasureString(m.Text, font, (int)Math.Ceiling(innerWidth), format);
-            var height = Math.Min(h, (float)Math.Ceiling(textSize.Height) + 2 * padding);
+            var measured = (float)Math.Ceiling(textSize.Height) + 2 * padding;
+            if (measured > h) overflow?.Add(m.Text);
+            var height = Math.Min(h, measured);
             var x = Math.Clamp(p.X * w, 0, w - width);
             var y = Math.Clamp(p.Y * h, 0, h - height);
             using var backing = new SolidBrush(NotePaper(brush.Color));
