@@ -732,8 +732,8 @@ public sealed partial class MainWindow
         UpdateDeferredNotice();
         if (material != null && documentVersion == null) Db.Select(b);
         talk = t;
-        if (reader.Children.Count > 1) reader.Children.RemoveAt(0);
-        reader.Children.Insert(0, next.Root);
+        reader.Children.Clear();
+        reader.Children.Add(next.Root);
         nav.Visibility = Visibility.Collapsed;
         reader.Visibility = Visibility.Visible;
         UpdateReaderPresentation();
