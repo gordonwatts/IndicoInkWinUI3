@@ -10,6 +10,7 @@
 <Compile Include="../../src/IndicoInk/Slides.cs" Link="Slides.cs"/>
 <Compile Include="../../src/IndicoInk/PdfLinks.cs" Link="PdfLinks.cs"/>
 <Compile Include="../../src/IndicoInk/Artwork.cs" Link="Artwork.cs"/>
+<Compile Include="../../src/IndicoInk/DownloadBatch.cs" Link="DownloadBatch.cs"/>
 <Content Include="../Fixtures/multi-page.pdf" CopyToOutputDirectory="PreserveNewest" Link="multi-page.pdf"/>
 </ItemGroup>
 </Project>
