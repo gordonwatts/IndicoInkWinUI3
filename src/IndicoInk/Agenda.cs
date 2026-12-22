@@ -749,18 +749,44 @@ public sealed partial class MainWindow
         if (material != null && !annotationsOnly)
         {
             Report((File.Exists(Db.CachePath(b)) ? "Opening " : "Downloading ") + material.Title + "…");
-            var progress = new Progress<long>(n =>
-                Report($"Downloading {material.Title} · {n / 1048576.0:F1} MB")
-            );
-            long last = 0;
-            path = await WithKey(() => Decks.Fetch(b, material, ct, (n, total) =>
+            path = await WithKey(async () =>
+            {
+                bool active = true;
+                void Clear()
                 {
-                    if (n - last > 524288 || n == total)
+                    active = false;
+                    downloadBar.Visibility = Visibility.Collapsed;
+                    downloadBar.Value = 0;
+                }
+                IProgress<(long Bytes, long? Total)> progress = new Progress<(long Bytes, long? Total)>(p =>
+                {
+                    // A queued callback may arrive after a retry, cancellation or cache bind.
+                    if (!active || ct.IsCancellationRequested || version != navigationVersion) return;
+                    var amount = $"{p.Bytes / 1048576.0:F1}";
+                    if (p.Total is > 0)
                     {
-                        last = n;
-                        ((IProgress<long>)progress).Report(n);
+                        amount += $" of {p.Total.Value / 1048576.0:F1}";
+                        downloadBar.Value = Math.Min(1, (double)p.Bytes / p.Total.Value);
+                        downloadBar.Visibility = Visibility.Visible;
                     }
-                }));
+                    Report($"Downloading {material.Title} · {amount} MB");
+                });
+                long last = 0;
+                try
+                {
+                    return await Decks.Fetch(b, material, ct, (n, total) =>
+                    {
+                        if (last != 0 && n - last < 65536 && n != total) return;
+                        last = n;
+                        progress.Report((n, total));
+                    }, () =>
+                    {
+                        Clear();
+                        if (navigationVersion == version) Report("Opening " + material.Title + "…");
+                    });
+                }
+                finally { Clear(); }
+            });
             b = b with { Version = b.Version ?? Db.CachedVersion(b) };
         }
         ct.ThrowIfCancellationRequested();

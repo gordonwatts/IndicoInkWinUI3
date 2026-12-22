@@ -45,6 +45,10 @@ public sealed partial class MainWindow : Window
         IsTextSelectionEnabled = true,
     };
     private readonly TextBlock activityText = Label("");
+    private readonly ProgressBar downloadBar = new()
+    {
+        Width = 240, Maximum = 1, Visibility = Visibility.Collapsed,
+    };
     private readonly ProgressRing activityRing = new() { Width = 24, Height = 24, IsActive = false };
     private readonly Grid shell = new() { KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden };
     private readonly Grid reader = new();
@@ -94,7 +98,8 @@ public sealed partial class MainWindow : Window
         root.Children.Add(body);
         activity.Style = UiStyle("PageSurface");
         activity.TabFocusNavigation = KeyboardNavigationMode.Cycle;
-        var waitPanel = Column(activityRing, activityText, activityCancel);
+        Named(downloadBar, "Slide download progress");
+        var waitPanel = Column(activityRing, activityText, downloadBar, activityCancel);
         waitPanel.HorizontalAlignment = HorizontalAlignment.Center;
         waitPanel.VerticalAlignment = VerticalAlignment.Center;
         waitPanel.Margin = new Thickness(16);

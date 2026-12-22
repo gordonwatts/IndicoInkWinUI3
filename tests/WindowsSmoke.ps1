@@ -381,7 +381,13 @@ try {
             Invoke-Control 'Supplementary slides'
             if(!$cancelled.Wait(5000)){throw 'Cancellation fixture did not start.'}
             try {
-                $null=Find-Control 'OperationActivity' -ById
+                $stream=$cancelled.Result.GetStream()
+                $stream.Write([Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nConnection: close`r`n`r`n"))
+                $stream.Write([byte[]]::new(131072))
+                $unknown=Find-Control 'OperationActivity' -ById
+                if($unknown.Current.Name -notmatch 'MB' -or $unknown.Current.Name -match ' of '){throw 'Incorrect unknown-size feedback.'}
+                $barCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Slide download progress')
+                if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$barCondition)){throw 'Unexpected download bar for unknown size.'}
                 Invoke-Control 'Cancel operation'
                 $null=Find-Control 'Operation canceled.'
                 $null=Find-Control 'Tracking workshop'
@@ -407,9 +413,15 @@ try {
                 $pdf=[IO.File]::ReadAllBytes("$PSScriptRoot/Fixtures/multi-page.pdf")
                 $reply=[Text.Encoding]::ASCII.GetBytes("HTTP/1.1 200 OK`r`nContent-Type: application/pdf`r`nContent-Length: $($pdf.Length)`r`nConnection: close`r`n`r`n")
                 $stream.Write($reply)
-                $stream.Write($pdf)
+                $half=[int][Math]::Floor($pdf.Length/2)
+                $stream.Write($pdf,0,$half)
+                $bar=Find-Control 'Slide download progress'
+                $range=$bar.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).Current
+                if($range.Value -lt .49 -or $range.Value -gt .51 -or $notice.Current.Name -notmatch ' of '){throw 'Expected a half-full progress bar and both amounts.'}
+                $stream.Write($pdf,$half,$pdf.Length-$half)
             } finally {$client.Dispose()}
             $null=Find-Control 'Slide 1 / 3'
+            if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$barCondition)){throw 'Download bar survived opening.'}
             $null=Find-Control 'No annotated slides yet.'
             Invoke-Control 'Choose slide deck for Tracking workshop'
             Invoke-Control 'Conference slides'
