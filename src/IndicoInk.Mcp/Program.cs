@@ -80,9 +80,7 @@ public sealed partial class LibraryTools(string folder, Network network)
         foreach (var talk in conference.Talks.Where(t => talkId == null || t.Id == talkId))
         foreach (var (id, book) in books[talk.Id])
         {
-            // Match the desktop exporter. Never overlay older notes on a newer selected PDF.
-            var legacy = book.Version == Book.UnknownVersion && db.CachedVersion(book) == null;
-            var pdf = book.IsNotebook ? null : db.CachePath(legacy ? book with { Version = null } : book);
+            var pdf = book.IsNotebook ? null : db.AnnotatedPdfPath(book);
             foreach (var page in db.Pages(id))
                 pages.Add(new(talk, pdf, page, db.Marks(id, page),
                     pdf == null ? db.Reference(id, page) : null));

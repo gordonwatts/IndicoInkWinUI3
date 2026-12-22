@@ -8,5 +8,6 @@
   <ItemGroup>
     <ProjectReference Include="../../src/IndicoInk.Mcp/IndicoInk.Mcp.csproj" />
     <Content Include="../Fixtures/multi-page.pdf" CopyToOutputDirectory="PreserveNewest" Link="multi-page.pdf" />
+    <Content Include="../Fixtures/export-edges.pdf" CopyToOutputDirectory="PreserveNewest" Link="export-edges.pdf" />
   </ItemGroup>
 </Project>

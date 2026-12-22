@@ -459,6 +459,16 @@ try {
         }
         Write-Output 'PASS both embedded PNGs preserve widescreen geometry and the source marks near opposite corners.'
         Write-Output 'PASS Cancel and unchanged talk and conference filename suggestions in Windows.'
+        Close-TestWindow
+        Rename-Item -LiteralPath (Join-Path $env:INDICOINK_NATIVE_DATA $eventFile) -NewName 'with-slide.md'
+        Rename-Item -LiteralPath (Join-Path $env:INDICOINK_NATIVE_DATA 'decks') -NewName 'unavailable'
+        Open-TestWindow
+        Invoke-Control 'Open agenda for Native test conference'
+        $recovered=Export-TestTalk -Event
+        if($recovered -notmatch 'Original PDF unavailable' -or $recovered -notmatch '!\[Slide 1\]\(data:image/png;base64,'){
+            throw 'Expected an annotations-only image and a missing original warning.'
+        }
+        Write-Output 'PASS desktop recovers annotations with a warning when the PDF is unavailable.'
         return
     }
     if($TextGestures){
