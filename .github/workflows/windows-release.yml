@@ -19,10 +19,13 @@ jobs:
           dotnet-version: 10.0.x
       - run: dotnet run --project tests/CoreChecks -c Release
       - run: dotnet run --project tests/NativeChecks -c Release
+      - run: dotnet run --project tests/McpChecks -c Release
+      - run: ./tests/PackageChecks.ps1
       - run: ./scripts/Package.ps1
       - run: ./scripts/PackageRelease.ps1
       - run: ./scripts/Package.ps1 -Architecture arm64
       - run: ./scripts/PackageRelease.ps1 -Architecture arm64
+      - run: ./tests/PackageChecks.ps1 -Archives ./artifacts
       - name: Sign and timestamp both installers
         env:
           SIGNING_CREDENTIAL: ${{ secrets.WINDOWS_SIGNING_CREDENTIAL }}
