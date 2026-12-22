@@ -259,7 +259,18 @@ internal static class SyncChecks
                 tablet.Bookmark(source.Event, source.Talk, true);
                 // A workspace with no original cached bytes must remain explicitly unknown.
                 tablet.Change(tablet.Open(unknown), [new(1, null, Note("Legacy ink"))]);
+                var legacy = tablet.CachePath(source);
+                Directory.CreateDirectory(Path.GetDirectoryName(legacy)!);
+                await File.WriteAllBytesAsync(legacy, testBytes, ct);
+                check(tablet.AnnotatedPdfPath(unknown) == legacy, "unknown slides use the unselected legacy cache");
+            }
+            using (var tablet = new Library(left))
+            {
+                check(tablet.AnnotatedPdfPath(unknown) == tablet.CachePath(source)
+                    && File.Exists(tablet.AnnotatedPdfPath(unknown)), "legacy path survives restart");
                 original = await Cache(tablet, "", select: true);
+                check(tablet.AnnotatedPdfPath(original) == tablet.CachePath(source)
+                    && !File.Exists(tablet.AnnotatedPdfPath(unknown)), "selection blocks legacy fallback");
                 shared = Note("Shared text");
                 tablet.Change(tablet.Open(original), [new(1, null, shared)]);
                 tablet.Change(tablet.Open(notebook), [new(1, null, Note("First page"))]);
@@ -277,6 +288,11 @@ internal static class SyncChecks
                 "a fresh profile discovers the agenda and bookmark");
             check(!File.Exists(laptop.CachePath(original)) && laptop.Marks(laptop.Open(original), 1).Single().Text == "Shared text",
                 "editable marks arrive without copying PDF cache bytes");
+            var absent = laptop.CachePath(original);
+            check(laptop.CachedVersion(source) == null && laptop.AnnotatedPdfPath(original) == absent,
+                "a missing exact revision remains pinned without a selection");
+            using (var restarted = new Library(right))
+                check(restarted.AnnotatedPdfPath(original) == absent, "missing original path survives restart");
             check(reopened.VersionDetails(original) is (1, not null) && laptop.VersionDetails(original) == (1, null),
                 "saved versions show annotated page counts and a file date only where the PDF exists");
             check(laptop.SlideLink(laptop.Open(notebook), 1) == new SlideReference(original.Deck, original.Version!, 1),
@@ -294,6 +310,17 @@ internal static class SyncChecks
                 device.SaveView(deck, new(2, 1.75f));
             }
             var newer = await Cache(laptop, "\n% new bytes\n", select: true);
+            void CheckPaths(Library library)
+            {
+                check(library.AnnotatedPdfPath(original) == library.CachePath(original)
+                    && library.AnnotatedPdfPath(original) != library.CachePath(newer)
+                    && library.AnnotatedPdfPath(unknown) == library.CachePath(unknown)
+                    && !File.Exists(library.AnnotatedPdfPath(unknown)),
+                    "original and unknown annotations stay off replacement slides");
+            }
+            CheckPaths(laptop);
+            using (var restarted = new Library(right))
+                CheckPaths(restarted);
             check(laptop.Pages(laptop.Open(newer)).Count == 0, "updated bytes open with a separate annotation workspace");
             await Publish(reopened);
             await Publish(laptop);

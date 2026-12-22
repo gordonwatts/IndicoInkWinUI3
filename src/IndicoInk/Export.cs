@@ -78,9 +78,7 @@ public sealed partial class MainWindow
                         {
                             var mat = t.Materials.FirstOrDefault(m => m.Url == book.Deck)
                                 ?? new Material("Slides", book.Deck);
-                            var file = Db.CachePath(book);
-                            if (book.Version == Book.UnknownVersion && Db.CachedVersion(book) == null)
-                                file = Db.CachePath(book with { Version = null });
+                            var file = Db.AnnotatedPdfPath(book);
                             if (File.Exists(file))
                             {
                                 pdf = await Slides.Open(file);

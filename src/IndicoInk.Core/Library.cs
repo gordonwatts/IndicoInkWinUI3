@@ -282,6 +282,15 @@ public sealed partial class Library : IDisposable
 
     public string CachePath(Book book) => VersionPath(book, book.Version ?? CachedVersion(book));
 
+    // Only an unversioned cache with no selected revision can stand in for legacy annotations.
+    public string AnnotatedPdfPath(Book book)
+    {
+        if (book.IsNotebook || book.Version == null)
+            throw new ArgumentException("Expected an annotated slide revision.", nameof(book));
+        var legacy = book.Version == Book.UnknownVersion && CachedVersion(book) == null;
+        return VersionPath(book, legacy ? null : book.Version);
+    }
+
     private string VersionPath(Book b, string? version)
     {
         var folder = Path.Combine(Folder, "decks", Links.Hash(b.Event));

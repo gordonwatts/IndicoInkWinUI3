@@ -24,7 +24,7 @@ try
     var book = new Book(url, "1", "https://indico.example/deck.pdf");
     var pdf = desktop.CachePath(book);
     Directory.CreateDirectory(Path.GetDirectoryName(pdf)!);
-    File.Copy(Path.Combine(AppContext.BaseDirectory, "multi-page.pdf"), pdf);
+    File.Copy(Path.Combine(AppContext.BaseDirectory, "export-edges.pdf"), pdf);
 
     await using var client = await McpClient.CreateAsync(new StdioClientTransport(new()
     {
@@ -75,16 +75,26 @@ try
         var pixel = image.GetPixel(image.Width / 2, image.Height / 2);
         Check(pixel.R > 200 && pixel.G < 40, "Missing red ink");
     }
-    // Select a different revision, then simulate eviction of only that revision.
-    // Export must still find the exact PDF that owns the annotations.
+    // Keep the portrait replacement available while exporting the older widescreen slide.
     desktop.BindCachedBook(book, pdf, await Library.PdfHash(pdf, ct), adoptLegacy: true);
+    var original = desktop.CachePath(book);
     var replacement = Path.Combine(root, "replacement.pdf");
-    File.Copy(pdf, replacement);
-    File.AppendAllText(replacement, "\n% revised\n");
+    File.Copy(Path.Combine(AppContext.BaseDirectory, "multi-page.pdf"), replacement);
     desktop.BindCachedBook(book, replacement, await Library.PdfHash(replacement, ct));
-    File.Delete(desktop.CachePath(book));
     var prior = await Call("export_notes", new() { ["url"] = url, ["markdownPath"] = Path.Combine(root, "prior.md") });
-    Check(File.ReadAllText(prior).Contains("Slide 1"), "Missing original annotated version");
+    var imageLink = File.ReadLines(prior).Single(line => line.StartsWith("![Slide 1]("));
+    using (var image = new Bitmap(Path.Combine(root, imageLink["![Slide 1](".Length..^1])))
+    {
+        var corner = image.GetPixel(image.Width * 938 / 960, image.Height * 504 / 540);
+        var ink = image.GetPixel(image.Width / 2, image.Height / 2);
+        Check(corner.B > 240 && corner.R < 15 && ink.R > 200 && ink.G < 40,
+            "Expected the original blue corner and red annotation together");
+    }
+    File.Delete(original);
+    var missing = await client.CallToolAsync("export_notes", new Dictionary<string, object?>
+        { ["url"] = url, ["talkId"] = "1", ["markdownPath"] = Path.Combine(root, "evicted.md") }, cancellationToken: ct);
+    Check(missing.IsError == true && missing.Content.OfType<TextContentBlock>().Any(b => b.Text.Contains("cache it")),
+        "Missing original silently replaced with current or legacy bytes");
     var shortBook = new Book(url, "2", "https://indico.example/short.pdf");
     var shortPath = desktop.CachePath(shortBook);
     File.Copy(Path.Combine(AppContext.BaseDirectory, "multi-page.pdf"), shortPath);
