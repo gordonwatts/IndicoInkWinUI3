@@ -94,6 +94,9 @@ function Invoke-SavedNote([string]$name){
     throw "Saved note button unavailable: $name"
 }
 function Invoke-Element($el){
+    # Filter changes can temporarily disable paging until the next UI pass.
+    for($i=0;$i -lt 25 -and !$el.Current.IsEnabled;$i++){Start-Sleep -Milliseconds 100}
+    if(!$el.Current.IsEnabled){throw "Control stayed disabled: $($el.Current.Name)"}
     $pattern=$null
     if($el.TryGetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern,[ref]$pattern)){$pattern.Invoke();return}
     if($el.TryGetCurrentPattern([System.Windows.Automation.ExpandCollapsePattern]::Pattern,[ref]$pattern)){$pattern.Expand();return}
@@ -553,6 +556,8 @@ try {
     if(!$number){throw 'Missing slide 2 in the persistent navigator.'}
     Invoke-Element $number
     $null=Find-Control 'Slide 2 / 3'
+    # Let animated navigation finish before changing the length of the slide list.
+    Start-Sleep -Milliseconds 450
     Invoke-Control 'Show only annotated slides'
     $null=Find-Control 'No annotated slides yet.'
     Invoke-Control 'Show only annotated slides'
@@ -652,7 +657,7 @@ try {
         Invoke-Control 'Open data for the next run'
         Invoke-Control 'Page 1 / 1'
         $filter=Find-Control 'List only annotated pages'
-        if($filter.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'The second talk did not inherit Annotated only.'}
+        if($filter.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){throw 'Notebook inherited the slide filter.'}
         Invoke-Element $filter
         Add-Type -AssemblyName System.Windows.Forms
         [Microsoft.VisualBasic.Interaction]::AppActivate($proc.Id)
@@ -661,7 +666,8 @@ try {
         Invoke-Control 'Back to agenda'
         Invoke-Control 'Tracking workshop'
         $filter=Find-Control 'Show only annotated slides'
-        if($filter.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){throw 'Turning off Annotated only did not carry back to the first talk.'}
+        if($filter.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'Slide preference was lost.'}
+        if((Find-Control 'Next page').Current.IsEnabled){throw 'Next should be disabled after the last annotated slide.'}
     }
     Export-TestTalk -Cancel
     $markdown=Export-TestTalk
@@ -672,6 +678,16 @@ try {
     Set-TestSize 680 900
     $null=Find-Control 'Reference 1 / 3'
     Capture-Review 'notebook-portrait'
+    if(!$Pointer){
+        Invoke-Control 'Page 1 / 1'
+        $filter=Find-Control 'List only annotated pages'
+        if($filter.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'On'){throw 'Notebook list preference was lost.'}
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+        if((Find-Control 'Next reference slide').Current.IsEnabled){throw 'The reference deck did not inherit the slide filter.'}
+        Invoke-Control 'Reference 1 / 3'
+        Invoke-Control 'Annotated slides only (list and arrows)'
+        [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+    }
     Invoke-Control 'Text'
     Invoke-Control 'Place text on page 1'
     $field=Find-Control 'Note text on page 1'
@@ -680,6 +696,7 @@ try {
     $null=Find-Control 'Page 1 / 2'
     Invoke-Control 'Next page'
     $null=Find-Control 'Page 2 / 2'
+    if((Find-Control 'Next page').Current.IsEnabled){throw 'Next should be disabled on the trailing blank page.'}
     Invoke-Control 'Next reference slide'
     $null=Find-Control 'Reference 2 / 3'
     Invoke-Control 'Reference slide tools'
