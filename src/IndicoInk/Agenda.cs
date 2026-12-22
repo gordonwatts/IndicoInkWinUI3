@@ -840,36 +840,6 @@ public sealed partial class MainWindow
                 })
             )
         );
-        local.Children.Add(Caption("Choose the Electron database (indicoink-persistence.sqlite3). Import reads it without changing it and looks beside it for the deck-cache folder containing downloaded slides."));
-        local.Children.Add(
-            Btn("Import from Electron", () =>
-                Run(async ct =>
-                {
-                    var picker = new Windows.Storage.Pickers.FileOpenPicker();
-                    picker.FileTypeFilter.Add(".sqlite3");
-                    picker.FileTypeFilter.Add(".db");
-                    WinRT.Interop.InitializeWithWindow.Initialize(picker, (nint)Hwnd);
-                    var file = await picker.PickSingleFileAsync();
-                    if (file == null)
-                        return;
-                    Report("Importing conferences and cached decks…");
-                    // Use a dedicated connection for background work while the UI remains responsive.
-                    var result = await Task.Run(
-                        () =>
-                        {
-                            using var copy = new Library(Db.Folder);
-                            return copy.ImportElectron(file.Path, ct);
-                        },
-                        ct
-                    );
-                    ScheduleFolderSync();
-                    Show("Library");
-                    Report(
-                        $"Imported {result.Events} conferences, {result.Marks} annotations and {result.Files} cached decks."
-                    );
-                })
-            )
-        );
         var logging = new ToggleSwitch
         {
             Header = "Record diagnostic errors",

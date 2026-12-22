@@ -558,7 +558,9 @@ try {
     $draft='https://example.org/workshop'
     (Find-Control 'Conference or agenda URL').GetCurrentPattern($addressPattern).SetValue($draft)
     Invoke-Control 'Settings'
-    $null=Find-Control 'Import from Electron'
+    $null=Find-Control 'Open data folder'
+    $legacy=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Import from Electron')
+    if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$legacy)){throw 'Settings still offers Electron import.'}
     Invoke-Control 'Library'
     if((Find-Control 'Conference or agenda URL').GetCurrentPattern($addressPattern).Current.Value -ne $draft -or
         !(Find-Control 'Open event').Current.IsEnabled){throw 'Valid address lost across Settings.'}

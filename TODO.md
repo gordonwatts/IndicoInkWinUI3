@@ -13,8 +13,7 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 - [x] Talk notebooks, blank note pages, resizable reference pane and reference slide selection.
 - [x] Event/talk Markdown with embedded annotated slide and notebook PNGs, source links and PDF link extraction. Save through a native file dialog.
 - [x] Configurable webpage agenda extraction, source link validation, incremental-build filtering, PDF link menu, copy, download and linked-event opening.
-- [x] Optional, read-only import of Electron conferences, bookmarks, deck choices, current page, editable annotations and cached PDFs. Repeat imports preserve edits and deletions. Imported notes start with native undo history.
-- [x] Core regression checks for event mapping, persistence, refresh, history, deletion, redirected credentials, migration and webpage extraction.
+- [x] Core regression checks for event mapping, persistence, refresh, history, deletion, redirected credentials and webpage extraction.
 
 - [x] Verify an updated PDF before switching cached versions. Replacement of annotated content requires an explicit decision. A failed fetch leaves the working copy available.
 - [x] Exercise the library, editable text, undo/redo, offline restart, second notebook page, reference slide and combined Markdown export through the running WinUI application.
@@ -34,7 +33,6 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 - [ ] On a pen-enabled Windows device, verify physical pressure response, inverted/barrel erasing, drag-to-edit, two-finger zoom and touch momentum. The user confirmed mouse drawing. The optional physical mouse-click check stopped before sending input because another window covered the target. Native ink compositing and keyboard-accessible note editing passed.
 - [ ] Compare long-deck navigation speed, peak memory and pen latency on representative conference hardware. The reproducible measurement so far covers idle library memory.
 - [ ] Exercise a private Indico event, a live Google Slides download and a real configured Responses endpoint. Redirect isolation, native key storage and the webpage extraction contract were tested with temporary or simulated credentials.
-- [ ] Validate migration against a copy of a long-lived production library. The automated migration fixture covered legacy stroke payloads, notebook text, bookmarks, cache and repeat import behavior.
 - [ ] Test signed installation, upgrade and uninstall on a clean Windows machine with a distribution signing identity.
 
 ## Interaction audit
