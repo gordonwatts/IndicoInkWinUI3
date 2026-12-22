@@ -580,7 +580,7 @@ public sealed partial class MainWindow : Window
         };
     }
 
-    private static Grid LibraryScroll(ScrollViewer view)
+    private static Grid SeparateScrollBar(ScrollViewer view, string name)
     {
         view.VerticalScrollBarVisibility = ScrollBarVisibility.Hidden;
         var bar = new Microsoft.UI.Xaml.Controls.Primitives.ScrollBar
@@ -591,7 +591,7 @@ public sealed partial class MainWindow : Window
             SmallChange = 48,
             Visibility = Visibility.Collapsed,
         };
-        Named(bar, "Scroll conferences");
+        Named(bar, name);
         var layout = new Grid { ColumnSpacing = 4 };
         layout.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
         layout.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -673,7 +673,7 @@ public sealed partial class MainWindow : Window
         libraryMessage = Label("Loading conferences…");
         var cards = new Grid();
         libraryScroll = Scroll(libraryCards);
-        cards.Children.Add(LibraryScroll(libraryScroll));
+        cards.Children.Add(SeparateScrollBar(libraryScroll, "Scroll conferences"));
         cards.Children.Add(libraryMessage);
         RefreshLibraryCards();
         return Sections(intro, cards);
