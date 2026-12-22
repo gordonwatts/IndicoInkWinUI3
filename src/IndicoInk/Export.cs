@@ -16,6 +16,7 @@ public sealed partial class MainWindow
     private async Task Export(Talk? only, CancellationToken ct)
     {
         viewer?.SaveText();
+        if (!await Writes.Flush()) return;
         var ev = conference!;
         var books = Db.Annotated(ev.Url).Where(b => only == null || b.Book.Talk == only.Id).ToList();
         if (books.Count == 0)

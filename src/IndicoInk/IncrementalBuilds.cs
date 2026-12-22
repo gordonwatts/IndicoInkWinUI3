@@ -16,6 +16,10 @@ internal sealed partial class Workspace
     };
     private readonly HashSet<int> builds = [];
     private bool buildsPending;
+    private long lastInput;
+    private readonly CancellationTokenSource comparison = new();
+
+    internal void InkInput() => Interlocked.Exchange(ref lastInput, Environment.TickCount64);
 
     private bool FilteredBuild(int page) =>
         allPages.IsChecked != true && builds.Contains(page) && !annotated.Contains(page);
@@ -67,24 +71,34 @@ internal sealed partial class Workspace
             var known = Host.Db.Setting<int[]>(key);
             if (known == null)
             {
-                var found = new List<int>();
-                Thumbnail? last = null;
-                for (int i = 1; i <= document.PageCount; i++)
+                // Use a separate document so speculative thumbnails don't
+                // share the foreground renderer or its UI dispatcher.
+                var token = comparison.Token;
+                var folder = Host.Db.Folder;
+                known = await Task.Run(async () =>
                 {
-                    if (disposed)
-                        return;
-                    using var s = await Slides.Render(document, i, 128);
-                    using var input = s.AsStreamForRead();
-                    using var img = new Bitmap(input);
-                    var thumb = Thumbnail.From(img);
-                    if (last != null && last.AddsContent(thumb))
-                        found.Add(i - 1);
-                    last = thumb;
-                    await Task.Delay(12);
-                }
-                known = found.ToArray();
-                if (!disposed)
-                    Host.Db.Setting(key, known);
+                    var copy = await Slides.Open(path!);
+                    var found = new List<int>();
+                    Thumbnail? last = null;
+                    for (int i = 1; i <= copy.PageCount; i++)
+                    {
+                        await Task.Delay(12, token);
+                        while (Environment.TickCount64 - Interlocked.Read(ref lastInput) < 750)
+                            await Task.Delay(125, token);
+                        using var s = await Slides.Render(copy, i, 128);
+                        using var input = s.AsStreamForRead();
+                        using var img = new Bitmap(input);
+                        var thumb = Thumbnail.From(img);
+                        if (last != null && last.AddsContent(thumb))
+                            found.Add(i - 1);
+                        last = thumb;
+                    }
+                    token.ThrowIfCancellationRequested();
+                    var result = found.ToArray();
+                    using var db = new IndicoInk.Core.Library(folder, initialize: false);
+                    db.Setting(key, result);
+                    return result;
+                }, token);
             }
             if (disposed)
                 return;

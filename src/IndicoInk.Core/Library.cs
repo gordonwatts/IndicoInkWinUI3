@@ -172,6 +172,23 @@ public sealed partial class Library : IDisposable
         return result;
     }
 
+    // Reserve the WAL writer before Change reads the book and sync heads.
+    // A concurrent publisher must not invalidate that read snapshot mid-edit.
+    internal void WriteReaderEdit(Action<Library> write)
+    {
+        Exec("BEGIN IMMEDIATE");
+        try
+        {
+            write(this);
+            Exec("COMMIT");
+        }
+        catch
+        {
+            Exec("ROLLBACK");
+            throw;
+        }
+    }
+
     // Reserve the writer only for the check and insert, never during the download.
     public bool TryAdd(Conference conference)
     {

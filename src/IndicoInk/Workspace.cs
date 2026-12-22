@@ -547,7 +547,10 @@ internal sealed partial class Workspace : IDisposable
 
     internal void SavePosition()
     {
+        if (disposed) return;
+        foreach (var page in pages) page.FinishPointer();
         SaveText();
+        referenceEditor?.SavePosition();
         Save();
     }
 
@@ -695,17 +698,17 @@ internal sealed partial class Workspace : IDisposable
     private void Save()
     {
         if (restored && !disposed)
-            Host.Db.SaveView(
-                Id,
-                new(
+        {
+            var view = new ViewState(
                     current,
                     scroll.ZoomFactor,
                     Math.Max(0, scroll.VerticalOffset - PageStart * scroll.ZoomFactor),
                     scroll.HorizontalOffset,
                     pages.Count,
                     scroll.VerticalOffset == 0 ? null : PageFraction()
-                )
-            );
+                );
+            Host.Writes.Enqueue(db => db.SaveView(Id, view));
+        }
     }
 
     internal void Pan(double dx, double dy) =>
@@ -954,9 +957,10 @@ internal sealed partial class Workspace : IDisposable
         pageChanged?.Invoke(page);
     }
 
-    private void History(bool redo)
+    private async void History(bool redo)
     {
         TextPage?.FinishText(true);
+        if (!await Host.Writes.Flush() || disposed || pages.Any(p => p.HasPointer)) return;
         if (Host.Db.History(Id, redo) is int page)
         {
             if (page < 1 || page > pages.Count)
@@ -971,19 +975,27 @@ internal sealed partial class Workspace : IDisposable
         }
     }
 
-    internal void MarkChanged(int page)
+    internal void MarkChanged(int page, bool? hasMarks = null)
     {
-        bool changed = Host.Db.HasMarks(Id, page) ? annotated.Add(page) : annotated.Remove(page);
-        Marked();
-        if (changed) SyncNavigator(true);
-        UpdateHistory();
+        bool changed = (hasMarks ?? Host.Db.HasMarks(Id, page)) ? annotated.Add(page) : annotated.Remove(page);
+        if (changed)
+        {
+            Marked();
+            SyncNavigator(true);
+        }
+        if (hasMarks == null) UpdateHistory();
+        else
+        {
+            undo.IsEnabled = true;
+            redo.IsEnabled = false;
+        }
         if (Book.IsNotebook && annotated.Contains(page) && page == pages.Count)
         {
             AddBlankPage();
             Save();
         }
-        if (Book.IsNotebook && reference > 0 && annotated.Contains(page) && Host.Db.SlideLink(Id, page) == null)
-            SaveSlideReference(page, reference);
+        if (Book.IsNotebook && reference > 0 && changed && annotated.Contains(page))
+            SaveSlideReference(page, reference, onlyMissing: true);
     }
 
     private void ListPages() => pageList.ItemsSource = pages
@@ -1019,10 +1031,14 @@ internal sealed partial class Workspace : IDisposable
 
     private Material? Preferred() => Host.DefaultDeck(Talk);
 
-    private void SaveSlideReference(int page, int slide)
+    private void SaveSlideReference(int page, int slide, bool onlyMissing = false)
     {
-        if (referenceEditor?.Book is { Version: { } version } deck && Host.Db.HasMarks(Id, page))
-            Host.Db.SetSlideLink(Id, page, new(deck.Deck, version, slide));
+        if (referenceEditor?.Book is { Version: { } version } deck && annotated.Contains(page))
+            Host.Writes.Enqueue(db =>
+            {
+                if (!onlyMissing || db.SlideLink(Id, page) == null)
+                    db.SetSlideLink(Id, page, new(deck.Deck, version, slide));
+            });
     }
 
     // A wrapped toolbar can otherwise take the entire pane when the touch
@@ -1165,9 +1181,9 @@ internal sealed partial class Workspace : IDisposable
     {
         if (disposed)
             return;
-        SaveText();
-        Save();
         disposed = true;
+        comparison.Cancel();
+        comparison.Dispose();
         update.Stop();
         Host.PreferencesChanged -= syncPreferences;
         foreach (var p in pages)

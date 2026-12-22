@@ -780,6 +780,12 @@ public sealed partial class MainWindow
             next.Dispose();
             return;
         }
+        viewer?.SavePosition();
+        if (!await Writes.Flush() || navigationVersion != version || ct.IsCancellationRequested)
+        {
+            next.Dispose();
+            return;
+        }
         viewer?.Dispose();
         viewer = next;
         UpdateDeferredNotice();
@@ -802,7 +808,6 @@ public sealed partial class MainWindow
             await WithKey(() => Decks.Fetch(book, material, ct));
         if (viewer == source)
         {
-            source.SavePosition();
             await OpenWorkspace(source.Talk, null, ct);
         }
     });
@@ -813,10 +818,10 @@ public sealed partial class MainWindow
 
     internal void BackToAgenda() => Show(ReaderOrigin);
 
-    internal void SwitchWorkspace(Talk t, Material? m) => Run(ct =>
+    internal void SwitchWorkspace(Talk t, Material? m) => Run(async ct =>
     {
         viewer?.SavePosition();
-        return OpenWorkspace(t, m, ct);
+        if (await Writes.Flush()) await OpenWorkspace(t, m, ct);
     }, m == null ? "Opening notebook…" : "Opening " + m.Title + "…");
 
     internal void ExportTalk(Talk t) => Run(ct => Export(t, ct));
