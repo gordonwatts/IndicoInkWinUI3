@@ -815,20 +815,16 @@ public sealed partial class MainWindow : Window
 
     private async Task<Conference> Extract(Uri url, Conference? old, CancellationToken ct)
     {
-        var key = Credentials.Read(WebAgenda.Key(Prefs));
+        var prefs = Prefs;
+        var key = Credentials.Read(WebAgenda.Key(prefs));
         if (key == null)
             throw new InvalidOperationException(
                 "Configure the agenda extraction endpoint and its API key in Settings to import a webpage."
             );
-        if (
-            !await Dialog(
-                "Import webpage agenda?",
-                $"Send the public schedule at {url.Host} to {new Uri(Prefs.Endpoint).Host} for extraction?",
-                "Import"
-            )
-        )
-            throw new OperationCanceledException();
-        return await WebAgenda.Import(url, Prefs, key, Net, old, ct);
+        return await WebAgenda.ConfirmImport(url, prefs, key, Net, old,
+            message => old == null
+                ? Dialog("Import webpage agenda?", message, "Import")
+                : Dialog("Refresh webpage agenda?", message, "Refresh"), ct);
     }
 
     private async Task<T> WithKey<T>(Func<Task<T>> action)
