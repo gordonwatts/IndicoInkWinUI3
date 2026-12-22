@@ -21,6 +21,16 @@ public sealed partial class MainWindow
         Style = UiStyle("ContentCard"), Padding = new Thickness(padding), Child = child,
     };
 
+    // Default buttons are translucent. Keep PDF colors out of their background
+    // in every interaction state, just like the full-screen drawing palette.
+    internal static Border FullscreenAction(Button button) => new()
+    {
+        Style = UiStyle("ReaderToolsSurface"),
+        Child = button,
+        HorizontalAlignment = HorizontalAlignment.Right,
+        VerticalAlignment = VerticalAlignment.Top,
+    };
+
     internal static TextBlock Caption(string text) => new()
     {
         Text = text, Style = UiStyle("SecondaryCaption"), TextWrapping = TextWrapping.Wrap,

@@ -52,7 +52,7 @@ public sealed partial class MainWindow : Window
     private readonly Button activityCancel = new() { Content = "Cancel" };
     private readonly List<CancellationTokenSource> visibleOperations = [];
     private readonly ActionPanel feedback;
-    private readonly Button leaveFullscreen;
+    private readonly Border leaveFullscreen;
     private readonly Button cancel = new()
     {
         Content = "Cancel",
@@ -150,9 +150,7 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(deferredNotice, 1);
         readerLayer.Children.Add(deferredNotice);
         shell.Children.Add(readerLayer);
-        leaveFullscreen = IconButton(Symbol.BackToWindow, "Exit full screen", ToggleFullscreen);
-        leaveFullscreen.HorizontalAlignment = HorizontalAlignment.Right;
-        leaveFullscreen.VerticalAlignment = VerticalAlignment.Top;
+        leaveFullscreen = FullscreenAction(IconButton(Symbol.BackToWindow, "Exit full screen", ToggleFullscreen));
         leaveFullscreen.Visibility = Visibility.Collapsed;
         // Navigation can replace the reader without changing the presenter.
         // Keep an exit available on every destination, including search.
