@@ -17,6 +17,7 @@ var options = new McpServerOptions
     [
         McpServerTool.Create(tools.ListConferences, new() { Name = "list_conferences" }),
         McpServerTool.Create(tools.ListTalks, new() { Name = "list_talks" }),
+        McpServerTool.Create(tools.SearchTalks, new() { Name = "search_talks", ReadOnly = true, OpenWorld = false }),
         McpServerTool.Create(tools.AddConference, new() { Name = "add_conference" }),
         McpServerTool.Create(tools.ExportNotes, new() { Name = "export_notes" }),
     ],
@@ -24,7 +25,7 @@ var options = new McpServerOptions
 await using var server = McpServer.Create(new StdioServerTransport(options), options);
 await server.RunAsync();
 
-public sealed class LibraryTools(string folder, Network network)
+public sealed partial class LibraryTools(string folder, Network network)
 {
     [Description("List saved conferences and their URLs in the local IndicoInk library.")]
     public string ListConferences()

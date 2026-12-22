@@ -36,7 +36,12 @@ try
             ["INDICOINK_NATIVE_DATA"] = root,
         },
     }), cancellationToken: ct);
-    Check((await client.ListToolsAsync(cancellationToken: ct)).Count == 4, "Tool discovery failed");
+    var tools = await client.ListToolsAsync(cancellationToken: ct);
+    Check(tools.Single(t => t.Name == "search_talks").ProtocolTool.Annotations?.ReadOnlyHint == true,
+        "Search must advertise read-only access");
+    var names = tools.Select(t => t.Name).ToHashSet();
+    Check(names.SetEquals(["list_conferences", "list_talks", "search_talks", "add_conference", "export_notes"]),
+        "Tool discovery failed");
     async Task<string> Call(string name, Dictionary<string, object?> input)
     {
         var result = await client.CallToolAsync(name, input, cancellationToken: ct);
@@ -100,6 +105,7 @@ try
         Check(!File.Exists(bad) && Directory.GetDirectories(root, "indicoink-*").Length == count, "Partial export");
         if (File.Exists(shortPath)) File.Delete(shortPath);
     }
+    await SearchChecks.Run(client, desktop, root, url, ct);
     Console.WriteLine("PASS out-of-range and unavailable slides fail cleanly without downloading.");
     Console.WriteLine("PASS MCP discovery, import, duplicate handling, live reads, versioned slide and notebook export.");
 }
