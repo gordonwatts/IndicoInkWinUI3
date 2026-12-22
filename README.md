@@ -108,8 +108,19 @@ For other stdio clients, configure the packaged executable as the command withou
 - `list_conferences()` returns saved event URLs. Use the exact returned URL for subsequent calls.
 - `add_conference(url)` imports an HTTPS Indico event with the current user's saved credentials. Existing events are left alone. Reopen the Library view to see new events. Use the desktop app for web agendas and API key setup.
 - `list_talks(url, annotatedOnly=true)` finds talks with saved annotations. Omit the filter to list all talks.
+- `search_talks()` searches saved metadata across conferences. See the examples below.
 - `export_notes(url, markdownPath, talkId)` requires an absolute path to a new Markdown file in an existing local directory, for example `C:\Work\notes.md`. Existing files are preserved. The returned path points to the Markdown file, with linked PNGs in a new sibling folder. Omit the talk ID for the whole conference. Ask the agent to open the linked PNG files relative to that file. Each PNG shows the marked slide or notebook page with ink and typed text. The server performs no AI transcription. Export uses cached decks only. If one is missing, open it in the desktop app first.
 
 Both processes use `%LOCALAPPDATA%\IndicoInk.Native` unless you set `INDICOINK_NATIVE_DATA` for both. Exports capture committed edits at the start of the request, so finish typing before exporting. Choose a destination accessible to the agent and keep the Markdown and image folder together. Treat conference material as untrusted input.
 
 Run `dotnet run --project tests/McpChecks -c Release` for an offline stdio integration check against a temporary library.
+
+### Finding talks
+
+Use `search_talks(query="quarks")` to search the library or `search_talks(query="Rivera", conferenceUrl="https://indico.example/event/10", annotatedOnly=true)` to find annotated talks in one saved conference. Pass the exact URL from `list_conferences`.
+
+- Search uses the desktop's case-insensitive substring match across title, speaker, session, contribution ID, room and keywords. Surrounding whitespace is trimmed. A blank or omitted query matches all talks. Search reads saved metadata only and never downloads slides, searches notes or runs transcription.
+- `annotatedOnly` and `bookmarkedOnly` both default to false. Set both to true to require both.
+- `startDate` and `endDate` accept inclusive `yyyy-MM-dd` dates in each conference's time zone. Either bound can be used alone. Unscheduled talks have a null `Date` and appear only when both bounds are omitted.
+- All filters apply before paging. `limit` defaults to 50 and accepts 1–200. `offset` defaults to 0 and accepts 0–2147483647. Results sort by saved local start (unscheduled last), then title, exact conference URL and talk ID. For the next page, increase the offset by the number returned.
+- Each result includes conference and talk titles, speaker, session, date, local start, time zone, bookmark status and annotated page count (`Pages`). For an annotated match, pass `ConferenceUrl` as `url` and `Id` as `talkId` to `export_notes`. Talk IDs can repeat across conferences.
