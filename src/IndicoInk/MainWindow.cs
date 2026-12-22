@@ -262,16 +262,21 @@ public sealed partial class MainWindow : Window
         AppWindow.Closing += async (_, args) =>
         {
             if (closingReader) { args.Cancel = true; return; }
-            viewer?.SavePosition();
-            if (!Writes.Pending && syncDatabaseWork is not { IsCompleted: false })
+            if (viewer == null && !Writes.Pending && syncDatabaseWork is not { IsCompleted: false })
                 return;
             args.Cancel = true;
             closingReader = true;
             await Task.Yield();
-            if (!await Writes.Flush()) { closingReader = false; return; }
-            StopFolderSync();
+            if (viewer != null) viewer.Root.IsHitTestVisible = false;
+            viewer?.SavePosition();
             await WaitForSyncDatabase(default);
-            if (!await Writes.Flush()) { closingReader = false; return; }
+            if (!await Writes.Flush())
+            {
+                if (viewer != null) viewer.Root.IsHitTestVisible = true;
+                closingReader = false;
+                return;
+            }
+            StopFolderSync();
             closingReader = false;
             viewer?.Dispose();
             viewer = null;
@@ -557,11 +562,8 @@ public sealed partial class MainWindow : Window
 
     private async void Show(string name)
     {
-        if (viewer is { } previous)
-        {
-            previous.SavePosition();
-            if (!await Writes.Flush() || viewer != previous) return;
-        }
+        if (closingReader) return;
+        if (viewer is { } previous && (!await previous.FinishReading() || viewer != previous)) return;
         if (conference == null && name is not ("Library" or "Settings"))
             name = "Library";
         viewer?.Dispose();

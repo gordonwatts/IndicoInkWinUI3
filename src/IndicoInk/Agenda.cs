@@ -780,8 +780,8 @@ public sealed partial class MainWindow
             next.Dispose();
             return;
         }
-        viewer?.SavePosition();
-        if (!await Writes.Flush() || navigationVersion != version || ct.IsCancellationRequested)
+        if ((viewer is { } previous && !await previous.FinishReading())
+            || navigationVersion != version || ct.IsCancellationRequested || closingReader)
         {
             next.Dispose();
             return;
@@ -806,10 +806,7 @@ public sealed partial class MainWindow
             await WithKey(async () => { await Decks.RepairReference(book, material, ct); return true; });
         else
             await WithKey(() => Decks.Fetch(book, material, ct));
-        if (viewer == source)
-        {
-            await OpenWorkspace(source.Talk, null, ct);
-        }
+        if (viewer == source) await OpenWorkspace(source.Talk, null, ct);
     });
 
     private string ReaderOrigin => section is "Search" or "Bookmarks" or "Annotated" ? section : "Agenda";

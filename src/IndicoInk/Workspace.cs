@@ -554,6 +554,19 @@ internal sealed partial class Workspace : IDisposable
         Save();
     }
 
+    // Navigation must not discard a stroke started during a slow final save.
+    // Only gate input when leaving the paper, never for ordinary pen-up saves.
+    internal async Task<bool> FinishReading()
+    {
+        Root.IsHitTestVisible = false;
+        try
+        {
+            SavePosition();
+            return await Host.Writes.Flush();
+        }
+        finally { Root.IsHitTestVisible = true; }
+    }
+
     private Action? updatePageLabel;
 
     private void AddBlankPage()
@@ -700,13 +713,13 @@ internal sealed partial class Workspace : IDisposable
         if (restored && !disposed)
         {
             var view = new ViewState(
-                    current,
-                    scroll.ZoomFactor,
-                    Math.Max(0, scroll.VerticalOffset - PageStart * scroll.ZoomFactor),
-                    scroll.HorizontalOffset,
-                    pages.Count,
-                    scroll.VerticalOffset == 0 ? null : PageFraction()
-                );
+                current,
+                scroll.ZoomFactor,
+                Math.Max(0, scroll.VerticalOffset - PageStart * scroll.ZoomFactor),
+                scroll.HorizontalOffset,
+                pages.Count,
+                scroll.VerticalOffset == 0 ? null : PageFraction()
+            );
             Host.Writes.Enqueue(db => db.SaveView(Id, view));
         }
     }
