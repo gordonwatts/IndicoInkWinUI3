@@ -126,12 +126,14 @@ internal sealed class Slides(Library library, Network network)
                 )
             )
                 await network.Read(url, Links.Event(book.Event), file, 500_000_000, ct, progress);
-            downloaded?.Invoke();
             if (!input.EndsWith(".pdf"))
             {
+                downloaded?.Invoke();
                 await ConvertPowerPoint(input, converted);
                 ct.ThrowIfCancellationRequested();
             }
+            else
+                downloaded?.Invoke();
             var ready = File.Exists(converted) ? converted : input;
             var pdf = await Open(ready);
             if (pdf.PageCount == 0)
