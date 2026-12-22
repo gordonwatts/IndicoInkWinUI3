@@ -8,6 +8,12 @@ namespace IndicoInk;
 
 public sealed partial class MainWindow
 {
+    private readonly Microsoft.UI.Xaml.Controls.Button openExportFolder = new()
+    {
+        Content = "Open folder",
+        Visibility = Microsoft.UI.Xaml.Visibility.Collapsed,
+    };
+
     private async Task Export(Talk? only, CancellationToken ct)
     {
         viewer?.SaveText();
@@ -19,11 +25,15 @@ public sealed partial class MainWindow
             return;
         }
         var name = ExportName.Markdown(ev.Title, ev.Dates, only?.Title);
-        var path = await SavePath(name, ".md", "Export notes for " + ev.Title);
+        var scope = only == null ? "event" : "talk";
+        var path = await SavePath(name, ".md",
+            $"Export {scope} notes as Markdown with annotated slides and notebook pages");
         if (path == null)
             return;
         await WriteMarkdown(ev, only, path, ct);
         Report("Exported " + path);
+        openExportFolder.Tag = Path.GetDirectoryName(path);
+        openExportFolder.Visibility = Microsoft.UI.Xaml.Visibility.Visible;
     }
 
     internal async Task WriteMarkdown(Conference ev, Talk? only, string path, CancellationToken ct)

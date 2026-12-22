@@ -146,7 +146,7 @@ $eventFile='2026-11-24 - Native test conference notes.md'
 function Export-TestTalk([switch]$Event,[switch]$Cancel) {
     $name=if($Event){$eventFile}else{$talkFile}
     if($Event){Invoke-Control 'Conference actions'}
-    $command=if($Event){'Export event notes'}else{'Export annotated slides'}
+    $command=if($Event){'Export event notes…'}else{'Export talk notes…'}
     $saveDialog=[SmokePointer]::CheckSaveDialog($proc.Id,$name,$Cancel.IsPresent)
     Invoke-Control $command
     $saveDialog.GetAwaiter().GetResult() | Out-Null
@@ -161,6 +161,7 @@ function Export-TestTalk([switch]$Event,[switch]$Cancel) {
         $names=$controls | ForEach-Object { $_.Current.Name } | Where-Object {$_} | Select-Object -Last 20
         throw "No export at $path. Visible controls: $($names -join ', ')"
     }
+    Assert-Visible 'Open folder'
     return [IO.File]::ReadAllText($path)
 }
 function Close-TestWindow {
@@ -393,6 +394,7 @@ try {
         $null=Find-Control 'Export dialog check'
         Export-TestTalk -Cancel
         $talkMarkdown=Export-TestTalk
+        if($talkMarkdown -match '### Note page'){throw 'An empty notebook was exported.'}
         Invoke-Control 'Back to agenda'
         $conferenceMarkdown=Export-TestTalk -Event
         if ($talkMarkdown -notmatch '### Slide 1' -or $conferenceMarkdown -notmatch '### Slide 1'){throw 'Saved export missing annotation.'}

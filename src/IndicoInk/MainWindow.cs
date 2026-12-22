@@ -114,7 +114,25 @@ public sealed partial class MainWindow : Window
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(activityText, "OperationActivity");
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(activityText,
             Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
-        feedback = Tools(cancel, retry, status);
+        openExportFolder.Click += async (_, _) =>
+        {
+            if (openExportFolder.Tag is not string folder) return;
+            try
+            {
+                if (!await Launcher.LaunchFolderPathAsync(folder))
+                    Report("Could not open the export folder. " + folder);
+            }
+            catch (Exception ex)
+            {
+                Report("Could not open the export folder. " + ex.Message);
+            }
+        };
+        status.RegisterPropertyChangedCallback(TextBlock.TextProperty, (_, _) =>
+        {
+            openExportFolder.Visibility = Visibility.Collapsed;
+            openExportFolder.Tag = null;
+        });
+        feedback = Tools(cancel, retry, openExportFolder, status);
         feedback.Margin = new Thickness(6, 2, 6, 2);
         feedback.Visibility = Visibility.Collapsed;
         shell.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });

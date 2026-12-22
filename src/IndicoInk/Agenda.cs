@@ -470,7 +470,7 @@ public sealed partial class MainWindow
             var source = More("Conference actions",
                 Command("Refresh agenda", () => RefreshAgenda(ev.Url)),
                 Command("Download talks", () => Run(Bulk)),
-                Command("Export event notes", () => Run(ct => Export(null, ct))),
+                Command("Export event notes…", () => Run(ct => Export(null, ct))),
                 Command("Open event in browser", () => Run(_ => Launch(ev.Url))),
                 Command("Copy event URL", () => Copy(ev.Url)));
             source.Content = "Event actions  ▾";
@@ -493,7 +493,7 @@ public sealed partial class MainWindow
             search.Loaded += (_, _) => search.Focus(FocusState.Programmatic);
         }
         else
-            top.Children.Add(Btn("Export event notes", () => Run(ct => Export(null, ct))));
+            top.Children.Add(Btn("Export event notes…", () => Run(ct => Export(null, ct))));
         Populate();
         refreshSyncedPage = () =>
         {
@@ -600,7 +600,7 @@ public sealed partial class MainWindow
                     Db.Bookmark(ev.Url, t.Id, !marked);
                     Details(t);
                     return Task.CompletedTask;
-                })), Btn("Open notebook", () => Run(ct => OpenWorkspace(t, null, ct))), Btn("Export talk", () => Run(ct => Export(t, ct))), Btn("Contribution URL", () => Run(_ => Launch(t.Url))), Btn("Copy URL", () => Copy(t.Url)))
+                })), Btn("Open notebook", () => Run(ct => OpenWorkspace(t, null, ct))), Btn("Export talk notes…", () => Run(ct => Export(t, ct))), Btn("Contribution URL", () => Run(_ => Launch(t.Url))), Btn("Copy URL", () => Copy(t.Url)))
         );
         if (t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/"))
             panel.Children.Add(Btn("Open linked agenda", () => OpenLinkedAgenda(t)));
