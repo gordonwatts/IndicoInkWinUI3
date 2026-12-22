@@ -482,6 +482,7 @@ try {
         $target=Find-Control 'Slide2Link1' -ById
         $accept=$listener.AcceptTcpClientAsync()
         Invoke-Element $target
+        $null=Find-Control ("Destination · 127.0.0.1:" + $port)
         Invoke-Control 'Open in browser'
         if(!$accept.Wait(15000)){throw 'The default browser did not reach the local test listener.'}
         $client=$accept.Result
@@ -643,8 +644,21 @@ try {
     $target=Find-Control 'Slide1Link1' -ById
     if($Pointer){
         $bounds=$target.Current.BoundingRectangle
+        # A stroke starting on the link must reach the paper and leave the menu closed.
+        [SmokePointer]::Stroke($proc.MainWindowHandle,[int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2))
+        $undo=Find-Control 'Undo'
+        for($i=0;$i -lt 20 -and !$undo.Current.IsEnabled;$i++){Start-Sleep -Milliseconds 100}
+        if(!$undo.Current.IsEnabled){throw 'Dragging over a PDF link did not draw.'}
+        Invoke-Element $undo
+        for($i=0;$i -lt 20 -and $undo.Current.IsEnabled;$i++){Start-Sleep -Milliseconds 100}
+        if($undo.Current.IsEnabled){throw 'Undo did not remove the link stroke.'}
+        # Undo scrolls to the annotated page. Read the link at its new position.
+        Start-Sleep -Milliseconds 200
+        $bounds=(Find-Control 'Slide1Link1' -ById).Current.BoundingRectangle
+        if($bounds.IsEmpty){throw 'PDF link disappeared after undo.'}
         [SmokePointer]::Click($proc.MainWindowHandle,[int]($bounds.Left+$bounds.Width/2),[int]($bounds.Top+$bounds.Height/2))
     } else {Invoke-Element $target}
+    $null=Find-Control 'Destination · indico.example'
     $null=Find-Control 'Copy link'
     Invoke-Control 'Open in IndicoInk'
     $null=Find-Control 'Conference day'

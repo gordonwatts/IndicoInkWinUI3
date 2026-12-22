@@ -49,6 +49,10 @@ internal sealed partial class Workspace
     internal MenuFlyout LinkActions(SlideLink link)
     {
         var menu = new MenuFlyout();
+        // PDF labels are arbitrary. Show the parsed host even when the link
+        // is activated from the keyboard or a single-link slide skips the list.
+        menu.Items.Add(new MenuFlyoutItem { Text = "Destination · " + Destination(link), IsEnabled = false });
+        menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Command("Open in browser", () => Host.Run(_ => Launch(link.Url))));
         menu.Items.Add(Command("Copy link", () => Host.Copy(link.Url)));
         if (Links.Event(link.Url) != null)
@@ -57,6 +61,12 @@ internal sealed partial class Workspace
             @"\.[A-Za-z0-9]{1,8}$"))
             menu.Items.Add(Command("Download", () => Host.Run(ct => DownloadLink(link.Url, ct))));
         return menu;
+    }
+
+    private static string Destination(SlideLink link)
+    {
+        var uri = new Uri(link.Url);
+        return uri.IsDefaultPort ? uri.IdnHost : $"{uri.IdnHost}:{uri.Port}";
     }
 
     internal void PageLinks(FrameworkElement anchor, int number)
@@ -75,7 +85,7 @@ internal sealed partial class Workspace
         var menu = new MenuFlyout();
         foreach (var link in available)
         {
-            var group = new MenuFlyoutSubItem { Text = link.Label };
+            var group = new MenuFlyoutSubItem { Text = $"{Destination(link)} · {link.Label}" };
             var actions = LinkActions(link);
             while (actions.Items.Count > 0)
             {
