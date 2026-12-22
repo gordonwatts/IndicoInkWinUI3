@@ -142,8 +142,9 @@ public sealed partial class Library
                     foreach (var t in talks)
                     {
                         var item = oldById[t["id"]];
-                        if (t["bookmarked"] == "1")
-                            Bookmark(url, item.Id, true);
+                        // Older builds recorded annotation imports but had no bookmark marker.
+                        // A previously imported annotation also identifies a returning talk.
+                        var returningTalk = false;
                         foreach (var d in decks[t["id"]])
                         {
                             ct.ThrowIfCancellationRequested();
@@ -204,7 +205,10 @@ public sealed partial class Library
                                         marker
                                     ).Count != 0
                                 )
+                                {
+                                    returningTalk = true;
                                     continue;
+                                }
                                 var payload = JsonNode.Parse(a["payload_json"])
                                     ?? throw new InvalidDataException(
                                         "Empty annotation in the source database."
@@ -287,6 +291,12 @@ public sealed partial class Library
                                 );
                             }
                         }
+                        // Mark both source states, even for talks without decks. The event foreign
+                        // key clears the marker if the entire conference is deleted and reimported.
+                        using var first = Command("INSERT OR IGNORE INTO imports VALUES($p0,$p1)",
+                            url, "bookmark/" + item.Id);
+                        if (first.ExecuteNonQuery() == 1 && !returningTalk && t["bookmarked"] == "1")
+                            Bookmark(url, item.Id, true);
                     }
                     SeedSync();
                 });

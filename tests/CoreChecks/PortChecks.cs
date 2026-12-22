@@ -24,6 +24,7 @@ internal static class PortChecks
                     CREATE TABLE view_state(deck_id,current_slide_number);
                     INSERT INTO conferences VALUES('conference_a','https://indico.example/event/91','Workshop','2026-11-24',0);
                     INSERT INTO talks VALUES('talk_a','conference_a','7','https://indico.example/talk','Physics','A','Morning',0,1000,'Lab',1);
+                    INSERT INTO talks VALUES('talk_b','conference_a','8','https://indico.example/other','Other','B','Morning',0,1000,'Lab',1);
                     INSERT INTO decks VALUES('deck_a','conference_a','talk_a','https://indico.example/slides.pdf','Slides','application/pdf',1,'pdf');
                     INSERT INTO decks VALUES('notebook_a','conference_a','talk_a','indicoink://notebook/talk_a','Notes','',0,'notebook');
                     INSERT INTO slides VALUES('slide_1','deck_a',1),('note_2','notebook_a',2);
@@ -47,15 +48,37 @@ internal static class PortChecks
                 check(
                     destination.Marks(note, 2).Single().Text == "Keep me"
                         && destination.View(note).Pages == 2
-                        && destination.Bookmarks(ev.Url).Contains("7"),
+                        && destination.Bookmarks(ev.Url).SetEquals(["7", "8"]),
                     "notebook page, bookmarks and geometry migrate"
                 );
                 var edit = destination.Marks(note, 2).Single();
                 destination.Change(note, [new(2, edit, null)]);
+                destination.Bookmark(ev.Url, "7", false);
+                destination.Bookmark(ev.Url, "8", false);
                 check(
                     destination.ImportElectron(path, default).Marks == 0
-                        && destination.Marks(note, 2).Count == 0,
-                    "repeat import preserves a local deletion"
+                        && destination.Marks(note, 2).Count == 0
+                        && destination.Bookmarks(ev.Url).Count == 0,
+                    "repeat import preserves deleted notes and removed bookmarks, including deckless talks"
+                );
+            }
+            // Simulate upgrading a library that predates the per-talk bookmark marker.
+            using (var legacy = new SqliteConnection($"Data Source={Path.Combine(root, "native", "library.sqlite3")};Pooling=False"))
+            {
+                legacy.Open();
+                using var remove = legacy.CreateCommand();
+                remove.CommandText = "DELETE FROM imports WHERE marker='bookmark/7'";
+                check(remove.ExecuteNonQuery() == 1, "bookmark state recorded once per imported talk");
+            }
+            using (var destination = new Library(Path.Combine(root, "native")))
+            {
+                var ev = destination.Get("https://indico.example/event/91")!;
+                var note = destination.Open(new(ev.Url, "7", Book.Notebook));
+                check(
+                    destination.ImportElectron(path, default).Marks == 0
+                        && !destination.HasMarks(note, 2)
+                        && destination.Bookmarks(ev.Url).Count == 0,
+                    "repeat import after restart preserves note and bookmark removals"
                 );
                 check(
                     File.ReadAllBytes(path).SequenceEqual(original),
@@ -63,7 +86,8 @@ internal static class PortChecks
                 );
                 destination.Delete(ev.Url);
                 check(
-                    destination.ImportElectron(path, default).Marks == 2,
+                    destination.ImportElectron(path, default).Marks == 2
+                        && destination.Bookmarks(ev.Url).SetEquals(["7", "8"]),
                     "deleted conference can be imported again"
                 );
             }
