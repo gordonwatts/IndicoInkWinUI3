@@ -10,7 +10,8 @@ dotnet publish "$repo/src/IndicoInk" -c Release -r "win-$Architecture" --self-co
 if($LASTEXITCODE){throw 'Publishing failed.'}
 $mcp=Join-Path $publish 'Mcp'
 dotnet publish "$repo/src/IndicoInk.Mcp" -c Release -r "win-$Architecture" --self-contained true -p:DebugType=None -p:DebugSymbols=false -o $mcp
-if($LASTEXITCODE -or !(Test-Path -LiteralPath "$mcp/IndicoInk.Mcp.exe")){throw 'MCP server publishing failed.'}
+if($LASTEXITCODE){throw 'MCP server publishing failed.'}
+& "$PSScriptRoot/Assert-PackageLayout.ps1" -Directory $publish -Architecture $Architecture
 $zip=Join-Path $out "IndicoInk-Windows-$Architecture.zip"
 $temporaryZip="$zip.$([guid]::NewGuid()).tmp"
 try {
