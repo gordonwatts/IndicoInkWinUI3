@@ -178,6 +178,7 @@ using var bytes = new MemoryStream();
 await network.Read(new Uri(url, "file"), url, bytes, 100, default);
 Check(handler.Count == 2 && handler.Clean, "redirect never forwards credentials to another host");
 await PortChecks.Run(Check);
+await ParallelAgendaChecks.Run(Check);
 Console.WriteLine("Core checks complete.");
 
 sealed class RedirectHandler : HttpMessageHandler

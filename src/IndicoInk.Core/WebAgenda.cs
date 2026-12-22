@@ -90,7 +90,6 @@ public static class WebAgenda
             .FirstOrDefault(c => c.Str("type") == "output_text")
             .Str("text");
         var data = JsonNode.Parse(result);
-        var priorIds = previous?.Talks.Select(t => t.Id).ToHashSet() ?? [];
         var talks = new List<Talk>();
         foreach (var item in data.Children("talks"))
         {
@@ -104,12 +103,9 @@ public static class WebAgenda
                 .Where(m => links.Contains(m.Str("url")))
                 .Select(m => new Material(m.Str("title"), m.Str("url")))
                 .ToList();
-            var id = item.Str("id");
-            if (!priorIds.Contains(id))
-                id = Links.Hash(title + "|" + item.Str("start") + "|" + item.Str("speaker"));
             talks.Add(
                 new(
-                    id,
+                    item.Str("id"),
                     title,
                     item.Str("speaker"),
                     item.Str("session"),
@@ -128,8 +124,77 @@ public static class WebAgenda
             data.Str("title") is { Length: > 0 } name ? name : document.Title ?? url.Host,
             data.Str("dates"),
             data.Str("zone"),
-            talks.DistinctBy(t => t.Id).ToList(),
+            Identify(talks, previous?.Talks ?? [], url.AbsoluteUri),
             true
         );
+    }
+
+    private static List<Talk> Identify(List<Talk> extracted, List<Talk> prior, string agenda)
+    {
+        // The old importer used just this key. Keep it for unambiguous new talks.
+        static string Family(Talk t) => Links.Hash(t.Title + "|" + t.Start + "|" + t.Speaker);
+        static string Identity(Talk t) => JsonSerializer.Serialize(new { t.Url, t.Session, t.Room });
+        string? Contribution(Talk t) => t.Url == agenda || t.Url.Length == 0 ? null : t.Url;
+        var assigned = new Talk?[extracted.Count];
+        var remaining = prior.ToDictionary(t => t.Id);
+        var reserved = remaining.Keys.ToHashSet();
+
+        // Only match keys unique on both sides. Reserve strong matches across
+        // the entire response before considering weaker evidence or model hints.
+        void Match(Func<Talk, string?> key)
+        {
+            if (remaining.Count == 0)
+                return;
+            var old = remaining.Values.GroupBy(key)
+                .Where(g => g.Key != null && g.Count() == 1)
+                .ToDictionary(g => g.Key!, g => g.Single());
+            foreach (var g in Enumerable.Range(0, extracted.Count).Where(i => assigned[i] == null)
+                .GroupBy(i => key(extracted[i])))
+            {
+                if (g.Key == null || g.Count() != 1 || !old.TryGetValue(g.Key, out var saved))
+                    continue;
+                int i = g.Single();
+                assigned[i] = extracted[i] with { Id = saved.Id, PreviousId = saved.PreviousId };
+                remaining.Remove(saved.Id);
+            }
+        }
+        Match(Contribution);
+        Match(t => Family(t) + Identity(t));
+        Match(t => t.Session != "" && t.Room != "" ? Family(t) + JsonSerializer.Serialize(new { t.Session, t.Room }) : null);
+        Match(t => t.Session == "" ? null : Family(t) + t.Session);
+        Match(t => t.Room == "" ? null : Family(t) + t.Room);
+        Match(Family);
+
+        // A single collapsed entry with no distinguishing evidence is ambiguous
+        // even when the extractor happens to suggest its ID for just one room.
+        var savedByFamily = remaining.Values.ToLookup(Family);
+        var candidates = Enumerable.Range(0, extracted.Count).Where(i => assigned[i] == null)
+            .GroupBy(i => Family(extracted[i])).ToList();
+        foreach (var group in candidates)
+        {
+            if (group.Count() < 2 || savedByFamily[group.Key].Count() != 1)
+                continue;
+            var legacy = savedByFamily[group.Key].Single();
+            remaining.Remove(legacy.Id);
+            int first = group.MinBy(i => Identity(extracted[i]), StringComparer.Ordinal);
+            assigned[first] = extracted[first] with { Id = legacy.Id };
+            foreach (int sibling in group.Where(j => j != first))
+                extracted[sibling] = extracted[sibling] with { Id = "", PreviousId = legacy.Id };
+        }
+        Match(t => t.Id == "" ? null : t.Id);
+
+        var parallel = extracted.GroupBy(Family).Where(g => g.Count() > 1).Select(g => g.Key).ToHashSet();
+        foreach (int i in Enumerable.Range(0, extracted.Count).Where(i => assigned[i] == null)
+            .OrderBy(i => Identity(extracted[i]), StringComparer.Ordinal))
+        {
+            var talk = extracted[i];
+            var family = Family(talk);
+            var seed = family + Identity(talk);
+            var id = parallel.Contains(family) ? Links.Hash(seed) : family;
+            for (int suffix = 1; !reserved.Add(id); suffix++)
+                id = Links.Hash(seed + suffix);
+            assigned[i] = talk with { Id = id };
+        }
+        return assigned.Select(t => t!).ToList();
     }
 }
