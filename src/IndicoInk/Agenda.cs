@@ -80,28 +80,7 @@ public sealed partial class MainWindow
         var listKey = (ev.Url, name);
         void Populate(double? restoreList = null)
         {
-            IEnumerable<Talk> matches = displayTalks;
-            if (name == "Bookmarks")
-                matches = matches.Where(t => bookmarks.Contains(t.Id));
-            if (name == "Annotated")
-                matches = matches.Where(t => counts.ContainsKey(t.Id));
-            if (name == "Search")
-                matches = matches.Where(t =>
-                    string.Join(" ", t.Title, t.Speaker, t.Session, t.Id, t.Room, t.Keywords)
-                        .Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase)
-                );
-            if (name == "Agenda")
-            {
-                matches = matches.Where(t => t.Day == day);
-                matches = agendaFilter switch
-                {
-                    "Bookmarked" => matches.Where(t => bookmarks.Contains(t.Id)),
-                    "Annotated" => matches.Where(t => counts.ContainsKey(t.Id)),
-                    "Slides available" => matches.Where(t => t.Materials.Any(m => m.IsSlide)),
-                    _ => matches,
-                };
-            }
-            var entries = matches.OrderBy(t => t.Start).ThenBy(t => t.Title).ToList();
+            var entries = AgendaQuery.Select(displayTalks, name, day, agendaFilter, query, bookmarks, counts.Keys);
             resultCount.Text = $"{entries.Count} {(entries.Count == 1 ? "talk" : "talks")}";
             if (entries.Count == 0)
             {
@@ -268,6 +247,7 @@ public sealed partial class MainWindow
                 list.ElementPrepared += (_, e) => ((ContentControl)e.Element).Content = Card(entries[e.Index]);
                 var saved = listPositions.GetValueOrDefault(listKey);
                 var view = RestoredList(list, restoreList ?? saved.Offset);
+                Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(view, "TalkList");
                 // Sync refreshes pass the live scroll offset. On return from an action,
                 // anchor the same card even when new annotations change row heights.
                 if (restoreList == null && listPositions.Remove(listKey))
@@ -281,8 +261,10 @@ public sealed partial class MainWindow
                             view.UpdateLayout();
                             if (item is not ContentControl { Content: Border surface } || !surface.IsLoaded)
                                 return;
-                            var top = surface.TransformToVisual(view).TransformPoint(default).Y;
-                            view.ChangeView(null, Math.Max(0, view.VerticalOffset + top - saved.Top), null, true);
+                            // ChangeView can update VerticalOffset before the viewport transform
+                            // catches up. Measure in content coordinates to avoid applying it twice.
+                            var top = surface.TransformToVisual(list).TransformPoint(default).Y;
+                            view.ChangeView(null, Math.Max(0, top - saved.Top), null, true);
                         });
                 }
                 results.Content = view;

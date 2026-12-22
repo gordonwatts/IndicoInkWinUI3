@@ -50,7 +50,7 @@ if (args is ["--verify-pen", var penFolder])
     Console.WriteLine("PASS continuous pen stroke persisted with varying pressure.");
     return;
 }
-if (args is ["--seed" or "--seed-navigator", var folder, var pdf])
+if (args is ["--seed" or "--seed-navigator" or "--seed-list", var folder, var pdf])
 {
     using var store = new Library(folder);
     var fixture = new Material(
@@ -88,6 +88,23 @@ if (args is ["--seed" or "--seed-navigator", var folder, var pdf])
                 End = "2026-11-25 10:00", Speaker = "R. Singh", Materials = [] }
         ]
     );
+    if (args[0] == "--seed-list")
+    {
+        var talks = Enumerable.Range(1, 60).Select(i => session with
+        {
+            Id = $"list{i}", Title = $"List test {i:D2}", Materials = [],
+            Start = $"2026-11-24 12:{i - 1:D2}", End = "2026-11-24 13:00"
+        }).ToList();
+        store.Save(meeting with { Talks = talks });
+        foreach (var item in talks)
+        {
+            store.Bookmark(meeting.Url, item.Id, true);
+            var notes = store.Open(new(meeting.Url, item.Id, Book.Notebook));
+            store.Change(notes, [new(1, null, new Mark(Mark.NewId(), "#111111", 2,
+                [new(.2f, .3f)], item.Title))]);
+        }
+        return;
+    }
     store.Save(meeting);
     store.Setting("saveDirectory", folder);
     var target = store.CachePath(new(meeting.Url, session.Id, fixture.Url));
@@ -138,6 +155,7 @@ Check(
 );
 Check(talk.Materials.Single().IsSlide, "relative PDF attachment");
 NestedTalkChecks.Run(url, Check);
+AgendaQueryChecks.Run(Check);
 var dir = Directory.CreateTempSubdirectory("IndicoInk-check").FullName;
 var book = new Book(ev.Url, talk.Id, talk.Materials[0].Url);
 var mark = new Mark("s", "#111111", 2, [new(.2f, .4f)]);

@@ -1,4 +1,4 @@
-param([string]$Configuration='Debug', [switch]$Pointer, [switch]$Digitizer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink, [switch]$LongNavigator, [switch]$KeyboardNavigator)
+param([string]$Configuration='Debug', [switch]$Pointer, [switch]$Digitizer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink, [switch]$LongNavigator, [switch]$KeyboardNavigator, [switch]$ListPosition)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -Path "$PSScriptRoot/SmokePointer.cs"
@@ -26,6 +26,7 @@ if($BrowserLink){
     [IO.File]::WriteAllBytes($seedPdf,[Text.Encoding]::Latin1.GetBytes($linked))
 }
 $seedMode='--seed'
+if($ListPosition){$seedMode='--seed-list'}
 if($LongNavigator -or $KeyboardNavigator){
     $null=New-Item -ItemType Directory -Force $env:INDICOINK_NATIVE_DATA
     foreach($assembly in Get-ChildItem (Split-Path $app) -Filter 'UglyToad.PdfPig*.dll'){
@@ -177,6 +178,50 @@ try {
     $timer.Stop()
     $proc.Refresh()
     Write-Output ("Library ready {0} ms, working set {1:N1} MiB, private bytes {2:N1} MiB" -f $timer.ElapsedMilliseconds,($proc.WorkingSet64/1MB),($proc.PrivateMemorySize64/1MB))
+    if($ListPosition){
+        Set-TestSize 1120 810
+        Invoke-Control 'Open agenda for Native test conference'
+        $null=Find-Control 'Conference day'
+        foreach($section in 'Search','Bookmarks','Annotated'){
+            Invoke-Control $section
+            $list=Find-Control 'TalkList' -ById
+            $scroll=$list.GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
+            for($i=0;$i -lt 40 -and !$scroll.Current.VerticallyScrollable;$i++){Start-Sleep -Milliseconds 100}
+            $scroll.SetScrollPercent(-1,63)
+            Start-Sleep -Milliseconds 800
+            $bounds=$list.Current.BoundingRectangle
+            $buttons=$list.FindAll([System.Windows.Automation.TreeScope]::Descendants,
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
+            $action=$buttons | Where-Object {
+                $_.Current.Name -like 'Actions for List test *' -and !$_.Current.IsOffscreen -and
+                $_.Current.BoundingRectangle.Top -gt $bounds.Top -and $_.Current.BoundingRectangle.Bottom -lt $bounds.Bottom
+            } | Select-Object -First 1
+            if(!$action -or $scroll.Current.VerticalScrollPercent -lt 50){throw "Could not scroll into $section."}
+            $name=$action.Current.Name
+            $top=$action.Current.BoundingRectangle.Top
+            Invoke-Element $action
+            # The same text appears on cards. Invoke only the flyout item.
+            $condition=[System.Windows.Automation.AndCondition]::new(
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Open notebook'),
+                [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::MenuItem))
+            for($i=0;$i -lt 40;$i++){
+                $menu=$win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
+                if($menu){break}
+                Start-Sleep -Milliseconds 100
+            }
+            if(!$menu){throw 'Missing Open notebook menu item.'}
+            Invoke-Element $menu
+            Invoke-Control ("Back to " + $section.ToLowerInvariant())
+            $null=Find-Control 'TalkList' -ById
+            Start-Sleep -Milliseconds 900
+            $restored=Find-Control $name
+            if($restored.Current.IsOffscreen -or [Math]::Abs($restored.Current.BoundingRectangle.Top-$top) -gt 10){
+                throw "$section lost the position of $name after opening its notebook."
+            }
+            Write-Output "PASS $section restored $name after the notebook action."
+        }
+        return
+    }
     if($LongNavigator -or $KeyboardNavigator){
         function Send-TestKey($key){
             if([SmokePointer]::GetForegroundWindow() -ne $proc.MainWindowHandle){throw "Test window lost keyboard focus before $key. No key was sent."}
