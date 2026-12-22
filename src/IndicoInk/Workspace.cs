@@ -788,18 +788,22 @@ internal sealed partial class Workspace : IDisposable
         Queue();
     }
 
+    private void AnchorForPresentation()
+    {
+        if (!restored || (current == 1 && scroll.VerticalOffset == 0)) return;
+        presentationAnchor = (current, scroll.VerticalOffset > 0 ? PageFraction() : 0);
+        Queue();
+    }
+
     internal void SetFullscreen(bool value)
     {
         if (fullscreen == value || readerHeading == null) return;
         fullscreen = value;
         dismissTools?.Invoke();
         placeDrawingTools?.Invoke(value);
-        double fraction = restored && scroll.VerticalOffset > 0 ? PageFraction() : 0;
-        if (restored && (current > 1 || scroll.VerticalOffset > 0))
-        {
-            presentationAnchor = (current, fraction);
-            Queue();
-        }
+        AnchorForPresentation();
+        // The reference pane reflows too, but keeps its own page and toolbar.
+        referenceEditor?.AnchorForPresentation();
         readerHeading.Visibility = value ? Visibility.Collapsed : Visibility.Visible;
         if (toolbarSlot != null)
         {
@@ -807,8 +811,8 @@ internal sealed partial class Workspace : IDisposable
             toolbarSlot.Visibility = value ? Visibility.Collapsed : previousTools;
         }
         Root.UpdateLayout();
-        if (restored && (current > 1 || scroll.VerticalOffset > 0))
-            scroll.ChangeView(null, Math.Max(0, (PageTop(current) + fraction * pages[current - 1].Frame.Height) * scroll.ZoomFactor), null, true);
+        if (presentationAnchor is { } anchor && anchor.Page == current)
+            scroll.ChangeView(null, Math.Max(0, (PageTop(current) + anchor.Fraction * pages[current - 1].Frame.Height) * scroll.ZoomFactor), null, true);
     }
 
     private Grid ReadingPane(ActionPanel bar, StackPanel back, out Action toggleTools)

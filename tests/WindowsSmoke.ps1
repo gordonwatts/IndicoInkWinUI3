@@ -867,6 +867,34 @@ try {
         Invoke-Control 'Reference 1 / 3'
         Invoke-Control 'Annotated slides only (list and arrows)'
         [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
+
+        Set-TestSize 579 405
+        Invoke-Control 'Next reference slide'
+        $null=Find-Control 'Reference 2 / 3'
+        Invoke-Control 'Next reference slide'
+        function Assert-ThirdReference {
+            # Allow the deferred viewport refresh to update both counters.
+            Start-Sleep -Milliseconds 500
+            $null=Find-Control 'Page 1 / 1'
+            $null=Find-Control 'Reference 3 / 3'
+            if((Find-Control 'SlidePage3' -ById).Current.IsOffscreen){throw 'Reference slide 3 is off screen.'}
+        }
+        Assert-ThirdReference
+        foreach($pass in 1..2){
+            Invoke-Control 'Talk actions'
+            Invoke-Control 'Full screen (F11)'
+            $null=Find-Control 'Exit full screen'
+            Assert-ThirdReference
+            Invoke-Control 'Exit full screen'
+            $null=Find-Control 'Talk actions'
+            Assert-ThirdReference
+        }
+        Write-Output 'PASS full screen preserves reference slide 3 alongside notebook page 1.'
+        Invoke-Control 'Previous reference slide'
+        $null=Find-Control 'Reference 2 / 3'
+        Invoke-Control 'Previous reference slide'
+        $null=Find-Control 'Reference 1 / 3'
+        Set-TestSize 680 900
     }
     Invoke-Control 'Text'
     Invoke-Control 'Place text on page 1'
