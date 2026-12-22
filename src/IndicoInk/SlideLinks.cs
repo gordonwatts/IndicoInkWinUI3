@@ -110,17 +110,7 @@ internal sealed partial class Workspace
         var destination = await Host.SavePath(name, ext);
         if (destination == null)
             return;
-        var tmp = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            await using (var stream = File.Create(tmp))
-                await Host.Net.Read(uri, Links.Event(Book.Event), stream, 500_000_000, ct);
-            File.Move(tmp, destination, true);
-            Host.Report("Saved " + destination);
-        }
-        finally
-        {
-            File.Delete(tmp);
-        }
+        await DesktopSave.Download(destination, Host.Net, uri, Links.Event(Book.Event), ct);
+        Host.Report("Saved " + destination);
     }
 }
