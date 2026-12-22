@@ -80,28 +80,7 @@ public sealed partial class MainWindow
         var listKey = (ev.Url, name);
         void Populate(double? restoreList = null)
         {
-            IEnumerable<Talk> matches = displayTalks;
-            if (name == "Bookmarks")
-                matches = matches.Where(t => bookmarks.Contains(t.Id));
-            if (name == "Annotated")
-                matches = matches.Where(t => counts.ContainsKey(t.Id));
-            if (name == "Search")
-                matches = matches.Where(t =>
-                    string.Join(" ", t.Title, t.Speaker, t.Session, t.Id, t.Room, t.Keywords)
-                        .Contains(query.Trim(), StringComparison.CurrentCultureIgnoreCase)
-                );
-            if (name == "Agenda")
-            {
-                matches = matches.Where(t => t.Day == day);
-                matches = agendaFilter switch
-                {
-                    "Bookmarked" => matches.Where(t => bookmarks.Contains(t.Id)),
-                    "Annotated" => matches.Where(t => counts.ContainsKey(t.Id)),
-                    "Slides available" => matches.Where(t => t.Materials.Any(m => m.IsSlide)),
-                    _ => matches,
-                };
-            }
-            var entries = matches.OrderBy(t => t.Start).ThenBy(t => t.Title).ToList();
+            var entries = AgendaQuery.Select(displayTalks, name, day, agendaFilter, query, bookmarks, counts.Keys);
             resultCount.Text = $"{entries.Count} {(entries.Count == 1 ? "talk" : "talks")}";
             if (entries.Count == 0)
             {
