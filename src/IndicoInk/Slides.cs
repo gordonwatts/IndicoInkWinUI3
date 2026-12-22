@@ -13,7 +13,8 @@ internal sealed class Slides(Library library, Network network)
         Book book,
         Material material,
         CancellationToken ct,
-        Action<long, long?>? progress = null
+        Action<long, long?>? progress = null,
+        Action? downloaded = null
     )
     {
         var path = library.CachePath(book);
@@ -32,7 +33,7 @@ internal sealed class Slides(Library library, Network network)
         var candidate = Path.Combine(Path.GetDirectoryName(path)!, Guid.NewGuid().ToString("N") + ".pdf");
         try
         {
-            await FetchTo(book, material, candidate, ct, progress);
+            await FetchTo(book, material, candidate, ct, progress, downloaded);
             var hash = await Library.PdfHash(candidate, ct);
             if (book.Version != null && book.Version != hash)
                 throw new InvalidDataException("The source now provides a different PDF. Open the preserved annotations without the PDF from Materials and details.");
@@ -88,7 +89,8 @@ internal sealed class Slides(Library library, Network network)
         Material material,
         string path,
         CancellationToken ct,
-        Action<long, long?>? progress = null
+        Action<long, long?>? progress = null,
+        Action? downloaded = null
     )
     {
         if (File.Exists(path))
@@ -124,6 +126,7 @@ internal sealed class Slides(Library library, Network network)
                 )
             )
                 await network.Read(url, Links.Event(book.Event), file, 500_000_000, ct, progress);
+            downloaded?.Invoke();
             if (!input.EndsWith(".pdf"))
             {
                 await ConvertPowerPoint(input, converted);
