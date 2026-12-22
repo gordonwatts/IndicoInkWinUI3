@@ -204,6 +204,12 @@ public static class Indico
     }
 }
 
+public sealed class BrowserVerificationException(Uri uri)
+    : IOException($"{uri.Host} requires browser verification. An Indico API key cannot complete this check.")
+{
+    public Uri Resource { get; } = uri;
+}
+
 public sealed class KeyRequiredException(Uri uri)
     : Exception("An Indico access key is required for " + uri.Authority + ".")
 {
@@ -292,6 +298,11 @@ public sealed class Network
                 url = b.Uri;
                 continue;
             }
+            // A browser challenge may intercept a completely public attachment
+            // before Indico sees it. Never ask for a key on that response.
+            if (response.Headers.TryGetValues("cf-mitigated", out var values)
+                && values.Contains("challenge", StringComparer.OrdinalIgnoreCase))
+                throw new BrowserVerificationException(url);
             if (
                 response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
                 && credentialOrigin?.GetLeftPart(UriPartial.Authority) == origin

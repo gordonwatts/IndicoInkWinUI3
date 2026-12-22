@@ -109,6 +109,7 @@ internal static class Program
         var fetch = new Payload(data);
         var slides = new Slides(db, new Network(_ => null, fetch));
         var b = new Book(uri, talk.Id, mat.Url);
+        await CheckAccess(db, uri, data);
         var file = await slides.Fetch(b, mat, default);
         var doc = await Slides.Open(file);
         if (doc.PageCount != 3)
@@ -244,6 +245,40 @@ internal static class Program
             Console.WriteLine(
                 "PASS installed PowerPoint converts a downloaded presentation into a cached native PDF."
             );
+        }
+    }
+
+    private static async Task CheckAccess(Library db, string uri, byte[] pdf)
+    {
+        var mat = new Material("TaoHan.pdf", "https://indico.example/attachments/185684/255690/TaoHan.pdf");
+        var book = new Book(uri, "t", mat.Url);
+        int verifications = 0;
+        async Task Verify(Uri resource, Stream stream, CancellationToken token)
+        {
+            if (resource.AbsoluteUri != mat.Url) throw new Exception("Unexpected verification URL.");
+            verifications++;
+            await stream.WriteAsync(pdf, token);
+        }
+        foreach (var code in new[] { HttpStatusCode.Unauthorized, HttpStatusCode.Forbidden })
+        {
+            var denied = new Slides(db, new Network(_ => null, new Denied(code, false)), Verify);
+            try { await denied.Fetch(book, mat, default); throw new Exception("Expected a private deck."); }
+            catch (KeyRequiredException) { }
+        }
+        var challenged = new Slides(db, new Network(_ => null, new Denied(HttpStatusCode.Forbidden, true)), Verify);
+        var verified = await challenged.Fetch(book, mat, default);
+        if ((await Slides.Open(verified)).PageCount != 3 || await challenged.Fetch(book, mat, default) != verified
+            || verifications != 1) throw new Exception("Expected verification once and offline reuse.");
+        Console.WriteLine("PASS public PDF browser challenge, native validation, cache and private 401/403 handling.");
+    }
+
+    private sealed class Denied(HttpStatusCode code, bool challenge) : HttpMessageHandler
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken token)
+        {
+            var response = new HttpResponseMessage(code);
+            if (challenge) response.Headers.Add("Cf-Mitigated", "challenge");
+            return Task.FromResult(response);
         }
     }
 
