@@ -10,6 +10,10 @@ public sealed partial class Library : IDisposable
     private readonly SqliteConnection db;
     public string Folder { get; }
 
+    public static string ResolveFolder() =>
+        Environment.GetEnvironmentVariable("INDICOINK_NATIVE_DATA")
+        ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IndicoInk.Native");
+
     public Library(string folder, bool initialize = true)
     {
         Folder = Path.GetFullPath(folder);
