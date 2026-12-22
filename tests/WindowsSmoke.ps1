@@ -522,6 +522,17 @@ try {
         return
     }
     Capture-Review 'library'
+    $addressPattern=[System.Windows.Automation.ValuePattern]::Pattern
+    (Find-Control 'Conference or agenda URL').GetCurrentPattern($addressPattern).SetValue('invalid')
+    $null=Find-Control 'Enter an HTTPS address or a local loopback URL without embedded credentials.'
+    if((Find-Control 'Open event').Current.IsEnabled){throw 'Invalid address enabled Open event.'}
+    $draft='https://example.org/workshop'
+    (Find-Control 'Conference or agenda URL').GetCurrentPattern($addressPattern).SetValue($draft)
+    Invoke-Control 'Settings'
+    $null=Find-Control 'Import from Electron'
+    Invoke-Control 'Library'
+    if((Find-Control 'Conference or agenda URL').GetCurrentPattern($addressPattern).Current.Value -ne $draft -or
+        !(Find-Control 'Open event').Current.IsEnabled){throw 'Valid address lost across Settings.'}
     Invoke-Control 'Open agenda for Native test conference'
     $null=Find-Control 'Tracking workshop'
     Capture-Review 'conference-wide'
