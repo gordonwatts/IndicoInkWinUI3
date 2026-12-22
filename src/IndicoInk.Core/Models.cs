@@ -27,7 +27,9 @@ public sealed record Talk(
     List<Material> Materials,
     string Keywords = "",
     string LinkedAgenda = "",
-    bool Archived = false
+    bool Archived = false,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? PreviousId = null
 )
 {
     public string Day => Start.Length >= 10 ? Start[..10] : "Unscheduled";
