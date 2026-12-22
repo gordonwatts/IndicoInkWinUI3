@@ -8,6 +8,12 @@ if (args is ["--folder-sync-worker"])
     return;
 }
 
+if (args is ["--sync-benchmark"])
+{
+    SyncBatchChecks.Benchmark();
+    return;
+}
+
 if (args is ["--public", var publicUrl])
 {
     var source = Links.Event(publicUrl)

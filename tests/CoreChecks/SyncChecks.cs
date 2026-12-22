@@ -178,6 +178,7 @@ internal static class SyncChecks
 
     internal static async Task Run(Conference conference, Book source, Action<bool, string> check)
     {
+        SyncBatchChecks.Run(check);
         var root = Directory.CreateTempSubdirectory("IndicoInk-sync-").FullName;
         try
         {
@@ -283,6 +284,21 @@ internal static class SyncChecks
             laptop.ConnectSync(new(folder, workspace));
             using var reopened = new Library(left);
             await Publish(reopened);
+            // Simulate interruption after a worker read but before the database transaction.
+            using (var interrupted = new Library(Path.Combine(root, "interrupted")))
+            {
+                interrupted.ConnectSync(new(folder, workspace));
+                var files = (await Exchange(new(folder, workspace, List: true))).Files;
+                var read = await Exchange(new(folder, workspace, Read: FolderSync.NextBatch(files, null)));
+                check(read.Files.Length > 0 && interrupted.SeenSyncFiles().Count == 0,
+                    "a completed read alone does not acknowledge a batch");
+            }
+            using (var restarted = new Library(Path.Combine(root, "interrupted")))
+            {
+                await Receive(restarted);
+                check(restarted.Marks(restarted.Open(original), 1).Single().Text == "Shared text"
+                    && restarted.PendingSync == 0, "interrupted delivery recovers once without echo after restart");
+            }
             await Receive(laptop, reverse: true);
             check(laptop.Events().Single().Url == source.Event && laptop.Bookmarks(source.Event).Contains(source.Talk),
                 "a fresh profile discovers the agenda and bookmark");
@@ -350,6 +366,13 @@ internal static class SyncChecks
             await Publish(reopened);
             await Receive(laptop);
             check(laptop.Marks(laptop.Open(original), 1).All(m => m.Id != oldStroke.Id), "an observed erase propagates");
+            check(reopened.History(reopened.Open(original), redo: false) == 1 && reopened.PendingSync > 0,
+                "local undo queues a new edit");
+            await Publish(reopened);
+            await Receive(laptop);
+            check(laptop.Marks(laptop.Open(original), 1).Count(m => m.Id == oldStroke.Id) == 1
+                && laptop.PendingSync == 0 && laptop.SyncOutbox(8).Count == 0,
+                "the remote undo restores the stroke once without publishing an echo");
             reopened.Delete(source.Event);
             check(reopened.Events().Count == 0 && laptop.Events().Count == 1, "hiding a conference affects only the local library");
             reopened.Touch(source.Event);

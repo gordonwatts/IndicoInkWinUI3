@@ -200,9 +200,7 @@ public sealed partial class MainWindow
             }
             if (CanApplySync)
             {
-                var index = Array.FindIndex(discoveredSyncFiles, f => f.Id == lastReadSyncFile);
-                var read = discoveredSyncFiles.Skip(index + 1).Concat(discoveredSyncFiles.Take(index + 1))
-                    .Take(8).ToArray();
+                var read = FolderSync.NextBatch(discoveredSyncFiles, lastReadSyncFile);
                 if (read.Length != 0)
                 {
                     lastReadSyncFile = read[^1].Id;

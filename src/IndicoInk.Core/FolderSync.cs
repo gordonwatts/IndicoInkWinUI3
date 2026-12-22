@@ -18,6 +18,30 @@ public static class FolderSync
     private static readonly UTF8Encoding Utf8 = new(false, true);
     private sealed record Manifest(string Format, int Version, Guid Workspace);
 
+    // Discovery owns ordering and deduplication. Failed reads remain in the queue.
+    public static SyncFile[] NextBatch(ReadOnlySpan<SyncFile> pending, Guid? lastRead)
+    {
+        var start = 0;
+        if (lastRead is Guid cursor)
+        {
+            for (var i = 0; i < pending.Length; i++)
+            {
+                if (pending[i].Id != cursor)
+                    continue;
+                start = i + 1;
+                break;
+            }
+        }
+        var batch = new SyncFile[Math.Min(8, pending.Length)];
+        for (var i = 0; i < batch.Length; i++)
+        {
+            if (start == pending.Length)
+                start = 0;
+            batch[i] = pending[start++];
+        }
+        return batch;
+    }
+
     public static void CheckLocation(string profile, string folder)
     {
         static string Prefix(string path) =>
