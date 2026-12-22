@@ -74,7 +74,8 @@ public sealed partial class MainWindow
                             if (File.Exists(file))
                             {
                                 pdf = await Slides.Open(file);
-                                linkReader.Open(file);
+                                if (!linkReader.Open(file))
+                                    await output.WriteLineAsync("- Could not read PDF links for this deck. Links have been omitted.\n");
                             }
                             await output.WriteLineAsync(
                                 $"- [Slide source · {Escape(mat.Title)}]({Link(book.Deck)})\n"
@@ -107,6 +108,8 @@ public sealed partial class MainWindow
                                 await output.WriteLineAsync(
                                     $"- [{Escape(l.Label)}]({Link(l.Url)})"
                                 );
+                            if (linkReader.PageFailed)
+                                await output.WriteLineAsync("- Could not read PDF links on this slide. Links have been omitted.");
                             await output.WriteLineAsync();
                         }
                     }
@@ -131,20 +134,4 @@ public sealed partial class MainWindow
         using var slide = source == null ? null : new Bitmap(source);
         return Artwork.ExportPng(slide, marks, width);
     }
-}
-
-internal sealed class PdfLinks : IDisposable
-{
-    private UglyToad.PdfPig.PdfDocument? doc;
-
-    public void Open(string path) => doc = UglyToad.PdfPig.PdfDocument.Open(path);
-
-    public IEnumerable<(string Label, string Url)> Page(int number) =>
-        doc?.GetPage(number)
-            .GetHyperlinks()
-            .Where(l => Links.BrowserAddress(l.Uri) != null)
-            .Select(l => (string.IsNullOrWhiteSpace(l.Text) ? l.Uri : l.Text, l.Uri))
-        ?? [];
-
-    public void Dispose() => doc?.Dispose();
 }

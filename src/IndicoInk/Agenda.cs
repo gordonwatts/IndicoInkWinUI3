@@ -740,10 +740,13 @@ public sealed partial class MainWindow
         Report("");
     }
 
-    internal void LoadReference(Workspace source, Material material, string? version = null) => Run(async ct =>
+    internal void LoadReference(Workspace source, Material material, string? version, bool repair) => Run(async ct =>
     {
         var book = source.Book with { Deck = material.Url, Version = version };
-        await WithKey(() => Decks.Fetch(book, material, ct));
+        if (repair)
+            await WithKey(async () => { await Decks.RepairReference(book, material, ct); return true; });
+        else
+            await WithKey(() => Decks.Fetch(book, material, ct));
         if (viewer == source)
         {
             source.SavePosition();

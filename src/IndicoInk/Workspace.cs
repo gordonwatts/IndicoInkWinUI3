@@ -106,10 +106,10 @@ internal sealed partial class Workspace : IDisposable
         annotated = host.Db.Pages(Id).ToHashSet();
     }
 
-    public async Task Initialize()
+    public async Task Initialize(PdfDocument? openedReference = null)
     {
         if (path != null)
-            pdf = await Slides.Open(path);
+            pdf = openedReference ?? await Slides.Open(path);
         int n = pdf == null ? Math.Max(saved.Pages, annotated.DefaultIfEmpty(0).Max() + 1) : (int)pdf.PageCount;
         // Keep orphaned marks in storage for export, never remap them to the last slide.
         var missingPages = pdf != null && annotated.RemoveWhere(p => !Slides.HasPage(pdf, p)) > 0;
@@ -942,19 +942,21 @@ internal sealed partial class Workspace : IDisposable
         notebookTools.Children.Insert(0, Label("Notebook", 16));
         var b = Book with { Deck = m.Url, Version = exact?.Version ?? Host.Db.CachedVersion(Book with { Deck = m.Url }) };
         var cached = Host.Db.CachePath(b);
-        if (File.Exists(cached) && b.Version == null)
+        var opened = await Slides.TryOpenReference(cached);
+        if (opened != null && b.Version == null)
         {
             var hash = await Library.PdfHash(cached, default);
             Host.Db.BindCachedBook(b, cached, hash, adoptLegacy: true);
             b = b with { Version = hash };
             cached = Host.Db.CachePath(b);
         }
-        if (!File.Exists(cached))
+        if (opened == null)
         {
             reference = 0;
-            var download = Tools(Label("Reference PDF unavailable."),
-                Btn(exact == null ? "Load reference slides" : "Download original reference slides",
-                    () => Host.LoadReference(this, m, b.Version)));
+            var repair = File.Exists(cached);
+            var download = Tools(Label(repair ? "Reference PDF unreadable. Your notebook is available." : "Reference PDF unavailable."),
+                Btn(repair ? "Download reference again" : exact == null ? "Load reference slides" : "Download original reference slides",
+                    () => Host.LoadReference(this, m, b.Version, repair)));
             followReference = page =>
             {
                 var link = Host.Db.SlideLink(Id, page);
@@ -966,7 +968,7 @@ internal sealed partial class Workspace : IDisposable
         }
         reference = exact?.Slide ?? Host.Db.Reference(Id, saved.Page) ?? Host.Db.View(Host.Db.Open(b)).Page;
         referenceEditor = new Workspace(Host, b, Talk, m, cached, reference);
-        await referenceEditor.Initialize();
+        await referenceEditor.Initialize(opened);
         reference = Math.Clamp(reference, 1, referenceEditor.pages.Count);
         referenceEditor.pageChanged = slide =>
         {

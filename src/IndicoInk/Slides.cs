@@ -45,6 +45,44 @@ internal sealed class Slides(Library library, Network network)
         }
     }
 
+    // A cached reference is optional. Never bind a legacy notebook to bytes that
+    // the native renderer cannot open, or let those bytes prevent notebook access.
+    public static async Task<PdfDocument?> TryOpenReference(string path)
+    {
+        if (!File.Exists(path)) return null;
+        try
+        {
+            var document = await Open(path);
+            return document.PageCount == 0 ? null : document;
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            return null;
+        }
+    }
+
+    public async Task RepairReference(Book book, Material material, CancellationToken ct)
+    {
+        var path = library.CachePath(book);
+        var candidate = Path.Combine(Path.GetDirectoryName(path)!, Guid.NewGuid().ToString("N") + ".pdf");
+        try
+        {
+            await FetchTo(book, material, candidate, ct);
+            var hash = await Library.PdfHash(candidate, ct);
+            ct.ThrowIfCancellationRequested();
+            if (book.Version == null)
+                library.BindCachedBook(book, candidate, hash);
+            else if (book.Version == hash)
+                File.Move(candidate, path, overwrite: true);
+            else
+                throw new InvalidDataException("The available PDF differs from the original reference. Your notebook is unchanged.");
+        }
+        finally
+        {
+            File.Delete(candidate);
+        }
+    }
+
     public async Task<string> FetchTo(
         Book book,
         Material material,
