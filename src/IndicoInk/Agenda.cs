@@ -388,6 +388,7 @@ public sealed partial class MainWindow
                 dayPanel.Children.Add(row);
             }
             var scroller = Scroll(dayPanel);
+            var schedule = SeparateScrollBar(scroller, "Scroll day schedule");
             Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(scroller, "DaySchedule");
             var positionKey = (ev.Url, day);
             var restore = agendaOffsets.GetValueOrDefault(positionKey);
@@ -404,10 +405,10 @@ public sealed partial class MainWindow
             };
             scroller.ViewChanged += (_, _) =>
             {
-                if (scroller.IsLoaded && ReferenceEquals(results.Content, scroller))
+                if (scroller.IsLoaded && ReferenceEquals(results.Content, schedule))
                     agendaOffsets[positionKey] = scroller.VerticalOffset;
             };
-            results.Content = scroller;
+            results.Content = schedule;
         }
         var top = Column();
         if (name == "Agenda")

@@ -182,6 +182,13 @@ try {
         Set-TestSize 1120 810
         Invoke-Control 'Open agenda for Native test conference'
         $null=Find-Control 'Conference day'
+        foreach($width in 740,1120){
+            Set-TestSize $width 720
+            $track=(Find-Control 'Scroll day schedule').Current.BoundingRectangle
+            $schedule=(Find-Control 'DaySchedule' -ById).Current.BoundingRectangle
+            if($track.IsEmpty -or $track.Left -le $schedule.Right){throw "Agenda scrollbar overlaps schedule at width $width."}
+        }
+        Set-TestSize 1120 810
         foreach($section in 'Search','Bookmarks','Annotated'){
             Invoke-Control $section
             $list=Find-Control 'TalkList' -ById
