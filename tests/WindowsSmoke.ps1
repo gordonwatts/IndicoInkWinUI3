@@ -321,8 +321,8 @@ try {
                 $null=Find-Control "Slide $to / 96"
                 Send-TestKey '{ESC}'
             }
-            Invoke-Control 'Talk actions'
-            Invoke-Control 'Full screen (F11)'
+            Assert-Visible 'Full screen'
+            Invoke-Control 'Full screen'
             $null=Find-Control 'Exit full screen'
             Start-Sleep -Milliseconds 450
             $viewport=(Find-Control 'SlideRoll' -ById).Current.BoundingRectangle
@@ -771,8 +771,8 @@ try {
     Write-Output 'PASS toolbar zoom enlarges the slide inside the same viewport and Fit restores its width.'
     # Leave Undo available for the separate -Pointer link drag test.
     if(!$Pointer){
-        Invoke-Control 'Talk actions'
-        Invoke-Control 'Full screen (F11)'
+        Assert-Visible 'Full screen'
+        Invoke-Control 'Full screen'
         Assert-Visible 'Exit full screen'
         Assert-Visible 'Full screen slide tools'
         Start-Sleep -Milliseconds 450

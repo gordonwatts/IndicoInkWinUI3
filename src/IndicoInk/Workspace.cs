@@ -236,6 +236,9 @@ internal sealed partial class Workspace : IDisposable
         heading.MaxLines = 2;
         ToolTipService.SetToolTip(heading, Talk.Title);
         var actions = Tools();
+        var enterFull = Named(Btn("Full screen", Host.ToggleFullscreen), "Full screen");
+        ToolTipService.SetToolTip(enterFull, "Full screen (F11)");
+        actions.Children.Add(enterFull);
         if (!Book.IsNotebook || Preferred() != null)
             actions.Children.Add(Btn(Book.IsNotebook ? "Open slides" : "Notebook",
                 () => Host.SwitchWorkspace(Talk, Book.IsNotebook ? Preferred() : null)));

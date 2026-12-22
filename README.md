@@ -25,6 +25,8 @@ Select a talk title to open its preferred slide deck, its other materials, or it
 
 Click the color swatch to choose a pen color. Select **Text** or press **Ctrl+T**, click the page and type. **Enter** saves, **Shift+Enter** adds a line and **Escape** cancels. Click an existing note to edit it, including while using Pen. Its grip moves it and the right handle resizes it while editing. Click a PDF link for browser, copy and other available actions. The chain icon lists the links on the current slide. Click a number in the slide navigator to jump to that slide. A filled dot marks slides with ink or text. Check **Annotated only** to show just those slides. The tools and slide numbers scroll away above the first page. Use the chevron beside the talk title to reach them from any slide. The slide counter also lets you enter a page number or step through only annotated pages. **F11** toggles full screen.
 
+Select **Full screen** in the talk header to hide the window chrome and read from edge to edge. Use **Exit full screen**, **Escape** or **F11** to return.
+
 **Notebook** keeps a fresh page after the last page you write on. Scroll down or use the next-page arrow to continue. When a reference deck is available, the notebook and reference slide can both be annotated. The panes stack in portrait and sit side by side in landscape. Drag the divider or focus it and use the arrow keys to resize. **Export talk notes…** saves Markdown with embedded images from all annotated decks and written notebook pages for the talk. **Export event notes…** includes all talks with notes. After saving, choose **Open folder** to see the file.
 
 PowerPoint attachments require desktop PowerPoint for the initial conversion. Cached PDFs work offline.
