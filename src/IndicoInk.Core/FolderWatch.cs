@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Threading.Channels;
@@ -16,42 +15,25 @@ public static class FolderWatch
     {
         // The watcher belongs to its own process so a stalled provider cannot hold
         // up pairing, pause, exit, or the UI dispatcher.
-        using var child = Process.Start(new ProcessStartInfo(executable, "--folder-sync-watch")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            StandardInputEncoding = Utf8,
-            StandardOutputEncoding = Utf8,
-        }) ?? throw new IOException("Could not start the folder watcher.");
-        try
-        {
-            await child.StandardInput.WriteLineAsync(JsonSerializer.Serialize(folder).AsMemory(), ct)
-                .ConfigureAwait(false);
-            // The worker exits when its parent closes the pipe, including after a crash.
-            using var readyTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-            readyTimeout.CancelAfter(TimeSpan.FromSeconds(10));
-            if (await child.StandardOutput.ReadLineAsync(readyTimeout.Token).ConfigureAwait(false) != "ready")
+        using var worker = new SyncWorker(executable, "--folder-sync-watch", Utf8);
+        using var stop = ct.Register(worker.Stop);
+        await worker.Input.WriteLineAsync(JsonSerializer.Serialize(folder).AsMemory(), ct)
+            .ConfigureAwait(false);
+        // The worker exits when its parent closes the pipe, including after a crash.
+        using var readyTimeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        readyTimeout.CancelAfter(TimeSpan.FromSeconds(10));
+        using (readyTimeout.Token.Register(worker.Stop))
+            if (await worker.Output.ReadLineAsync(readyTimeout.Token).ConfigureAwait(false) != "ready")
                 throw new IOException("The shared folder is unavailable to watch.");
-            changed(null);
-            while (await child.StandardOutput.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
-            {
-                var notice = JsonSerializer.Deserialize<Notice>(line)
-                    ?? throw new IOException("The folder watcher returned an empty notification.");
-                changed(notice.File);
-            }
-            ct.ThrowIfCancellationRequested();
-            throw new IOException("The folder watcher stopped.");
-        }
-        finally
+        changed(null);
+        while (await worker.Output.ReadLineAsync(ct).ConfigureAwait(false) is { } line)
         {
-            if (!child.HasExited)
-            {
-                try { child.Kill(); }
-                catch (InvalidOperationException) { }
-            }
+            var notice = JsonSerializer.Deserialize<Notice>(line)
+                ?? throw new IOException("The folder watcher returned an empty notification.");
+            changed(notice.File);
         }
+        ct.ThrowIfCancellationRequested();
+        throw new IOException("The folder watcher stopped.");
     }
 
     public static async Task<int> RunWorker()

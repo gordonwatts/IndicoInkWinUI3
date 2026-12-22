@@ -782,7 +782,6 @@ public sealed partial class MainWindow
         }
         viewer?.Dispose();
         viewer = next;
-        UpdateDeferredNotice();
         if (material != null && documentVersion == null) Db.Select(b);
         talk = t;
         reader.Children.Clear();
