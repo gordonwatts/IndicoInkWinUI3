@@ -144,23 +144,14 @@ public sealed partial class MainWindow : Window
         shell.RowDefinitions.Add(new() { Height = GridLength.Auto });
         shell.Children.Add(nav);
         reader.Visibility = Visibility.Collapsed;
-        var readerLayer = new Grid();
-        readerLayer.RowDefinitions.Add(new() { Height = new GridLength(1, GridUnitType.Star) });
-        readerLayer.RowDefinitions.Add(new() { Height = GridLength.Auto });
-        readerLayer.Children.Add(reader);
-        deferredNotice.Margin = new Thickness(8, 3, 8, 3);
-        deferredNotice.Visibility = Visibility.Collapsed;
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
-            deferredNotice, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
-        Grid.SetRow(deferredNotice, 1);
-        readerLayer.Children.Add(deferredNotice);
-        shell.Children.Add(readerLayer);
+        shell.Children.Add(reader);
         leaveFullscreen = FullscreenAction(IconButton(Symbol.BackToWindow, "Exit full screen", ToggleFullscreen));
         leaveFullscreen.Visibility = Visibility.Collapsed;
         // Navigation can replace the reader without changing the presenter.
         // Keep an exit available on every destination, including search.
         shell.Children.Add(leaveFullscreen);
-        ConfigureSyncFooter();
+        Grid.SetRow(feedback, 1);
+        shell.Children.Add(feedback);
         Grid.SetRowSpan(activity, 2);
         shell.Children.Add(activity);
         cancel.Click += (_, _) =>

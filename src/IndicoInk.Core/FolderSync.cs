@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 
@@ -204,42 +203,28 @@ public static class FolderSync
 
     public static async Task<FolderResult> Run(string executable, FolderRequest request, CancellationToken ct)
     {
-        using var process = Process.Start(new ProcessStartInfo(executable, "--folder-sync-worker")
-        {
-            UseShellExecute = false,
-            CreateNoWindow = true,
-            RedirectStandardInput = true,
-            RedirectStandardOutput = true,
-            StandardInputEncoding = Utf8,
-            StandardOutputEncoding = Utf8,
-        }) ?? throw new IOException("Could not start the folder sync worker.");
+        using var worker = new SyncWorker(executable, "--folder-sync-worker", Utf8);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromSeconds(10));
         var token = deadline.Token;
+        using var stop = token.Register(worker.Stop);
         try
         {
-            var response = process.StandardOutput.ReadToEndAsync(token);
-            await process.StandardInput.WriteAsync(JsonSerializer.Serialize(request).AsMemory(), token)
+            var response = worker.Output.ReadToEndAsync(token);
+            await worker.Input.WriteAsync(JsonSerializer.Serialize(request).AsMemory(), token)
                 .ConfigureAwait(false);
-            process.StandardInput.Close();
-            await process.WaitForExitAsync(token).ConfigureAwait(false);
+            worker.Input.Close();
+            await worker.Child.WaitForExitAsync(token).ConfigureAwait(false);
             var body = await response.ConfigureAwait(false);
-            if (process.ExitCode != 0 || body.Length == 0)
+            if (worker.Child.ExitCode != 0 || body.Length == 0)
                 throw new IOException("The folder sync worker stopped unexpectedly.");
             return JsonSerializer.Deserialize<FolderResult>(body)
                 ?? throw new IOException("The folder sync worker returned an empty response.");
         }
-        catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+        catch (Exception) when (token.IsCancellationRequested)
         {
+            ct.ThrowIfCancellationRequested();
             throw new TimeoutException("The sync folder did not respond. IndicoInk will retry.");
-        }
-        finally
-        {
-            if (!process.HasExited)
-            {
-                try { process.Kill(); }
-                catch (InvalidOperationException) { }
-            }
         }
     }
 }

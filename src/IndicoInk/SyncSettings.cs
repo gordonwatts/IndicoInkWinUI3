@@ -7,35 +7,18 @@ namespace IndicoInk;
 
 public sealed partial class MainWindow
 {
-    private readonly ProgressRing syncRing = new() { Width = 20, Height = 20, IsActive = false };
-    private readonly StackPanel syncStatus = new()
+    // Navigation is hidden while reading. Leave failures there for the next
+    // visit, without overlaying the paper or taking focus from the pen.
+    private void SetSyncError(string? error)
     {
-        Orientation = Orientation.Horizontal,
-        Spacing = 6,
-        Margin = new Thickness(8, 4, 8, 4),
-        Visibility = Visibility.Collapsed,
-    };
-    private bool pairing;
-
-    private void ConfigureSyncFooter()
-    {
-        Named(syncRing, "Syncing library");
-        syncStatus.Children.Add(syncRing);
-        syncStatus.Children.Add(Label("Syncing library…"));
-        Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
-            syncStatus, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
-        var footer = new StackPanel();
-        footer.Children.Add(syncStatus);
-        footer.Children.Add(feedback);
-        Grid.SetRow(footer, 1);
-        shell.Children.Add(footer);
-    }
-
-    private void UpdateSyncIndicator()
-    {
-        var active = pairing || syncAttempt != null;
-        syncRing.IsActive = active;
-        syncStatus.Visibility = active ? Visibility.Visible : Visibility.Collapsed;
+        if (syncError == error) return;
+        syncError = error;
+        var settings = destinations["Settings"];
+        settings.InfoBadge = error == null ? null : new InfoBadge
+        {
+            IconSource = new SymbolIconSource { Symbol = Symbol.Important },
+        };
+        Named(settings, error == null ? "Settings" : "Settings · Folder sync needs attention");
     }
 
     private CancellationTokenSource? syncAttempt;
@@ -84,17 +67,7 @@ public sealed partial class MainWindow
         var folder = await picker.PickSingleFolderAsync();
         if (folder == null)
             return;
-        pairing = true;
-        try
-        {
-            UpdateSyncIndicator();
-            await ConnectFolder(folder, ct);
-        }
-        finally
-        {
-            pairing = false;
-            UpdateSyncIndicator();
-        }
+        await ConnectFolder(folder, ct);
     }
 
     private async Task ConnectFolder(Windows.Storage.StorageFolder folder, CancellationToken ct)
@@ -140,7 +113,6 @@ public sealed partial class MainWindow
             db.ConnectSync(new(path, result.Workspace));
             return true;
         }, ct);
-        syncError = null;
         ConfigureFolderSync();
         Show("Settings");
     }
@@ -167,8 +139,7 @@ public sealed partial class MainWindow
         Conference? currentConference = null;
         try
         {
-            UpdateSyncIndicator();
-            UpdateSyncCaption();
+            if (syncError == null) UpdateSyncCaption();
             var outbox = await OnSyncDatabase(db => db.SyncOutbox(8), ct);
             foreach (var file in outbox)
                 knownSyncFiles.TryAdd(file.Id, 0);
@@ -272,10 +243,9 @@ public sealed partial class MainWindow
         finally
         {
             syncAttempt = null;
-            UpdateSyncIndicator();
             if (!syncClosing && !ct.IsCancellationRequested)
             {
-                syncError = error;
+                SetSyncError(error);
                 if (error != null)
                 {
                     retryFolderAfter = DateTimeOffset.UtcNow.AddSeconds(Math.Min(120, 5 * (1 << Math.Min(++syncFailures, 5))));
@@ -306,7 +276,6 @@ public sealed partial class MainWindow
 
     private void UpdateSyncCaption()
     {
-        UpdateDeferredNotice();
         if (syncCaption == null)
             return;
         var connection = Db.SyncConnection;
@@ -341,6 +310,7 @@ public sealed partial class MainWindow
             if (times.Received is { } received)
                 text.Add($"Last change received from the folder {received.ToLocalTime():g}");
         }
-        syncCaption.Text = string.Join(Environment.NewLine, text);
+        var caption = string.Join(Environment.NewLine, text);
+        if (syncCaption.Text != caption) syncCaption.Text = caption;
     }
 }
