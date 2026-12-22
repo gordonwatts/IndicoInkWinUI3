@@ -315,9 +315,13 @@ try {
         } finally {[System.Windows.Forms.Cursor]::Position=$previousCursor}
         [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$true,$checkHover)
         if([Math]::Abs($scroll.Current.VerticalScrollPercent-$pos) -gt .2){throw 'The pen scrolled the slide.'}
+        Invoke-Control 'Text'
         [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$false)
         Start-Sleep -Milliseconds 350
         if($scroll.Current.VerticalScrollPercent -le $pos+.2){throw 'The finger swipe did not scroll the slide.'}
+        $editorCondition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Note text on page 1')
+        if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$editorCondition)){throw 'A swipe in Text opened a note.'}
+        Invoke-Control 'Pen'
         Add-Type -AssemblyName System.Windows.Forms
         $roll.SetFocus()
         foreach($key in 'z','y'){

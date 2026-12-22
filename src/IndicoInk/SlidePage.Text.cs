@@ -21,14 +21,14 @@ internal sealed partial class SlidePage
 
     // A pointer supplies page coordinates. Keyboard and accessibility activation
     // place the editor in the middle of the currently visible part of this page.
-    private sealed class PlacementButton : Button
+    private sealed class PlacementButton : PaperButton
     {
         private readonly SlidePage page;
         private static readonly ControlTemplate SurfaceTemplate = (ControlTemplate)
             Microsoft.UI.Xaml.Markup.XamlReader.Load(
                 """<ControlTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" TargetType="Button"><Border Background="Transparent"/></ControlTemplate>""");
 
-        internal PlacementButton(SlidePage page)
+        internal PlacementButton(SlidePage page) : base(page)
         {
             this.page = page;
             HorizontalAlignment = HorizontalAlignment.Stretch;
@@ -41,14 +41,6 @@ internal sealed partial class SlidePage
                 var viewport = page.workspace.RollBounds(page.Frame);
                 page.PlaceText(new Point(viewport.X + viewport.Width / 2, viewport.Y + viewport.Height / 2));
             };
-        }
-
-        protected override void OnPointerPressed(PointerRoutedEventArgs e)
-        {
-            var point = e.GetCurrentPoint(this);
-            if (!point.IsInContact || point.Properties.IsRightButtonPressed) return;
-            e.Handled = true;
-            page.PlaceText(point.Position);
         }
     }
 
@@ -63,12 +55,14 @@ internal sealed partial class SlidePage
         UpdateTool();
     }
 
+    private bool CanEditCard => workspace.Tool is "Pen" or "Text";
+
     internal void UpdateTool()
     {
         if (placement != null)
             placement.Visibility = workspace.Tool == "Text" ? Visibility.Visible : Visibility.Collapsed;
         foreach (var card in cards.Values)
-            card.IsHitTestVisible = workspace.Tool != "Eraser";
+            card.IsHitTestVisible = CanEditCard;
     }
 
     private void ResetNotes()
@@ -85,7 +79,7 @@ internal sealed partial class SlidePage
 
     private NoteCard AddCard(Mark mark)
     {
-        var card = new NoteCard(this, mark, mark);
+        var card = new NoteCard(this, mark, mark) { IsHitTestVisible = CanEditCard };
         cards.Add(mark.Id, card);
         notes!.Children.Add(card);
         card.ShowText();
@@ -279,7 +273,7 @@ internal sealed partial class SlidePage
         {
             Draft = Original!;
             Editor = null;
-            var button = new Button
+            var button = new CardButton(page)
             {
                 Content = new TextBlock { Text = Draft.Text, TextWrapping = TextWrapping.Wrap, Foreground = new SolidColorBrush(Colors.Black),
                     FontSize = Math.Max(10, .019 * page.Frame.Width) },
