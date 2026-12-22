@@ -111,6 +111,8 @@ internal sealed partial class Workspace : IDisposable
         if (path != null)
             pdf = await Slides.Open(path);
         int n = pdf == null ? Math.Max(saved.Pages, annotated.DefaultIfEmpty(0).Max() + 1) : (int)pdf.PageCount;
+        // Keep orphaned marks in storage for export, never remap them to the last slide.
+        var missingPages = pdf != null && annotated.RemoveWhere(p => !Slides.HasPage(pdf, p)) > 0;
         for (int i = 1; i <= n; i++)
         {
             Append(i);
@@ -266,6 +268,8 @@ internal sealed partial class Workspace : IDisposable
             Host.SavePrefs();
         };
         if (Book.IsNotebook || IsReference) navigation.Children.Add(onlyMarked);
+        if (missingPages)
+            navigation.Children.Add(Caption("Some notes refer to slides outside this PDF. Export talk notes to recover them."));
         navigation.Children.Add(Named(pageList, "Page navigator"));
         pageMenu.Content = navigation;
         navigate.Flyout = pageMenu;
@@ -859,6 +863,12 @@ internal sealed partial class Workspace : IDisposable
         TextPage?.FinishText(true);
         if (Host.Db.History(Id, redo) is int page)
         {
+            if (page < 1 || page > pages.Count)
+            {
+                UpdateHistory();
+                Host.Report($"Slide {page} is unavailable. Export talk notes to recover its annotations.");
+                return;
+            }
             pages[page - 1].Reload();
             MarkChanged(page);
             Go(page);

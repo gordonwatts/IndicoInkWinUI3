@@ -90,6 +90,9 @@ public sealed partial class MainWindow
                             var marks = Db.Marks(id, p);
                             byte[] bytes = await RenderMarks(pdf, p, marks);
                             await output.WriteLineAsync($"### {label}\n");
+                            bool unavailable = pdf != null && !Slides.HasPage(pdf, p);
+                            if (unavailable)
+                                await output.WriteLineAsync("- Slide outside the cached PDF. Only ink and text are shown.\n");
                             if (book.IsNotebook && Db.SlideLink(id, p) is { } reference)
                                 await output.WriteLineAsync(
                                     $"- Reference slide: {reference.Slide} · [Slide source]({Link(reference.Deck)}) · PDF version `{reference.Version}`\n"
@@ -99,6 +102,7 @@ public sealed partial class MainWindow
                             await output.WriteLineAsync(
                                 $"![{label}](data:image/png;base64,{Convert.ToBase64String(bytes)})\n"
                             );
+                            if (unavailable) continue;
                             foreach (var l in linkReader.Page(p))
                                 await output.WriteLineAsync(
                                     $"- [{Escape(l.Label)}]({Link(l.Url)})"
@@ -120,6 +124,8 @@ public sealed partial class MainWindow
     internal static async Task<byte[]> RenderMarks(PdfDocument? pdf, int page, List<Mark> marks)
     {
         const int width = 1600;
+        if (pdf != null && !Slides.HasPage(pdf, page))
+            pdf = null;
         using var stream = pdf == null ? null : await Slides.Render(pdf, page, width);
         using var source = stream?.AsStreamForRead();
         using var slide = source == null ? null : new Bitmap(source);

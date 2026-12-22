@@ -133,6 +133,8 @@ public sealed class LibraryTools(string folder, Network network)
                         throw new McpException("Open the annotated slide deck in IndicoInk to cache it, then retry.");
                     pdf = source == null ? null : await Slides.Open(source);
                 }
+                if (pdf != null && !Slides.HasPage(pdf, page.Number))
+                    throw new McpException($"Slide {page.Number} is outside the cached {pdf.PageCount}-page PDF. Export talk notes in IndicoInk to recover the annotations.");
                 using var stream = pdf == null ? null : await Slides.Render(pdf, page.Number, 1600);
                 using var input = stream?.AsStreamForRead();
                 using var slide = input == null ? null : new Bitmap(input);

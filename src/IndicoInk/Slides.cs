@@ -176,12 +176,17 @@ internal sealed class Slides(Library library, Network network)
             await StorageFile.GetFileFromPathAsync(Path.GetFullPath(path))
         );
 
+    public static bool HasPage(PdfDocument pdf, int number) =>
+        number >= 1 && number <= pdf.PageCount;
+
     public static async Task<InMemoryRandomAccessStream> Render(
         PdfDocument pdf,
         int number,
         uint width
     )
     {
+        if (!HasPage(pdf, number))
+            throw new ArgumentOutOfRangeException(nameof(number), $"Slide {number} is outside this {pdf.PageCount}-page PDF.");
         using var page = pdf.GetPage((uint)number - 1);
         var stream = new InMemoryRandomAccessStream();
         try

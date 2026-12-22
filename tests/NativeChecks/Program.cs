@@ -53,6 +53,8 @@ internal static class Program
 
     private static async Task Run(string temp, string? ppt)
     {
+        foreach (int count in new[] { 2, 3 })
+            await MissingOriginal.Check(Path.Combine(temp, $"missing-{count}"), count);
         var data = await File.ReadAllBytesAsync(
             Path.Combine(AppContext.BaseDirectory, "multi-page.pdf")
         );
