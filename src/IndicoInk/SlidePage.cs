@@ -25,6 +25,7 @@ internal sealed partial class SlidePage
     private readonly Dictionary<string, List<FrameworkElement>> visuals = [];
     private uint loadedWidth;
     private uint? pointer;
+    private int unsaved;
     internal bool HasPointer => pointer.HasValue;
     private bool penContact;
     private List<Sample> points = [];
@@ -164,7 +165,7 @@ internal sealed partial class SlidePage
 
     internal void Release()
     {
-        if (ink == null || pointer != null || activeNote != null || cards.Values.Any(c => c.Dragging))
+        if (ink == null || unsaved > 0 || pointer != null || activeNote != null || cards.Values.Any(c => c.Dragging))
             return;
         ink.PointerPressed -= Pressed;
         ink.PointerMoved -= Moved;
@@ -339,6 +340,8 @@ internal sealed partial class SlidePage
             return;
         }
         pointer = e.Pointer.PointerId;
+        ReaderTrace.Log.Contact(workspace.Id, Number);
+        workspace.InkInput();
         e.Handled = true;
         erasing = erase;
         pressPosition = e.GetCurrentPoint(null).Position;
@@ -380,6 +383,7 @@ internal sealed partial class SlidePage
             return;
         var p = e.GetCurrentPoint(ink);
         e.Handled = true;
+        workspace.InkInput();
         if (pendingTap != null)
         {
             // Measure in viewport pixels so zoom does not change drag sensitivity.
@@ -449,8 +453,14 @@ internal sealed partial class SlidePage
         workspace.EndPenContact();
     }
 
+    internal void FinishPointer()
+    {
+        if (pointer != null) Finish();
+    }
+
     private void Finish()
     {
+        ReaderTrace.Log.PenUp(workspace.Id, points.Count);
         pointer = null;
         workspace.PointerEnded();
         EndPenContact();
@@ -471,40 +481,45 @@ internal sealed partial class SlidePage
             );
         erasing = false;
         erased.Clear();
-        if (preview != null)
-            ink?.Children.Remove(preview);
+        var finishedPreview = preview;
         preview = null;
         points = [];
         Commit(edits);
+        if (finishedPreview != null)
+            ink?.Children.Remove(finishedPreview);
     }
 
     private void Commit(List<Edit> edits)
     {
         if (edits.Count == 0)
             return;
-        try
+        // Apply to the page immediately. Pin it until its last transaction
+        // commits so virtualization cannot reload an older database snapshot.
+        unsaved++;
+        workspace.Host.Writes.Enqueue(db =>
         {
-            workspace.Host.Db.Change(workspace.Id, edits);
-            if (ink != null)
-                foreach (var edit in edits)
+            ReaderTrace.Log.Saving(workspace.Id, Number);
+            db.Change(workspace.Id, edits);
+        }, () =>
+        {
+            ReaderTrace.Log.Saved(workspace.Id, Number);
+            unsaved--;
+        });
+        if (ink != null)
+            foreach (var edit in edits)
+            {
+                if (edit.Before != null)
                 {
-                    if (edit.Before != null)
-                    {
-                        marks.RemoveAll(m => m.Id == edit.Before.Id);
-                        RemoveVisual(edit.Before.Id);
-                    }
-                    if (edit.After != null)
-                    {
-                        marks.Add(edit.After);
-                        DrawMark(edit.After);
-                    }
+                    marks.RemoveAll(m => m.Id == edit.Before.Id);
+                    RemoveVisual(edit.Before.Id);
                 }
-            workspace.MarkChanged(Number);
-        }
-        catch (Exception e)
-        {
-            Reload();
-            workspace.Host.Report("Could not save this edit. " + e.Message);
-        }
+                if (edit.After != null)
+                {
+                    marks.Add(edit.After);
+                    DrawMark(edit.After);
+                }
+            }
+        workspace.MarkChanged(Number, marks.Count != 0);
+        ReaderTrace.Log.Drawn(workspace.Id, Number);
     }
 }

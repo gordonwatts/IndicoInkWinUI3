@@ -807,6 +807,12 @@ public sealed partial class MainWindow
             next.Dispose();
             return;
         }
+        if ((viewer is { } previous && !await previous.FinishReading())
+            || navigationVersion != version || ct.IsCancellationRequested || closingReader)
+        {
+            next.Dispose();
+            return;
+        }
         viewer?.Dispose();
         viewer = next;
         if (material != null && documentVersion == null) Db.Select(b);
@@ -826,11 +832,7 @@ public sealed partial class MainWindow
             await WithKey(async () => { await Decks.RepairReference(book, material, ct); return true; });
         else
             await WithKey(() => Decks.Fetch(book, material, ct));
-        if (viewer == source)
-        {
-            source.SavePosition();
-            await OpenWorkspace(source.Talk, null, ct);
-        }
+        if (viewer == source) await OpenWorkspace(source.Talk, null, ct);
     });
 
     private string ReaderOrigin => section is "Search" or "Bookmarks" or "Annotated" ? section : "Agenda";
@@ -839,10 +841,10 @@ public sealed partial class MainWindow
 
     internal void BackToAgenda() => Show(ReaderOrigin);
 
-    internal void SwitchWorkspace(Talk t, Material? m) => Run(ct =>
+    internal void SwitchWorkspace(Talk t, Material? m) => Run(async ct =>
     {
         viewer?.SavePosition();
-        return OpenWorkspace(t, m, ct);
+        if (await Writes.Flush()) await OpenWorkspace(t, m, ct);
     }, m == null ? "Opening notebook…" : "Opening " + m.Title + "…");
 
     internal void ExportTalk(Talk t) => Run(ct => Export(t, ct));

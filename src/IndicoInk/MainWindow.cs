@@ -15,6 +15,8 @@ namespace IndicoInk;
 public sealed partial class MainWindow : Window
 {
     internal readonly Library Db;
+    internal readonly ReaderWrites Writes;
+    private bool closingReader;
     internal readonly Network Net = new(Credentials.Read);
     internal readonly Slides Decks;
     internal Preferences Prefs;
@@ -83,6 +85,8 @@ public sealed partial class MainWindow : Window
     public MainWindow(Library library, string? url)
     {
         Db = library;
+        Writes = new(library.Folder, ScheduleFolderSync, ex =>
+            Report("Edits are still in memory. Go back to retry saving before closing. " + ex.Message));
         Prefs = Db.Setting<Preferences>("preferences") ?? new();
         Decks = new(Db, Net, VerifyPdf);
         Title = "IndicoInk";
@@ -253,11 +257,25 @@ public sealed partial class MainWindow : Window
         };
         AppWindow.Closing += async (_, args) =>
         {
-            if (syncDatabaseWork is not { IsCompleted: false })
+            if (closingReader) { args.Cancel = true; return; }
+            if (viewer == null && !Writes.Pending && syncDatabaseWork is not { IsCompleted: false })
                 return;
             args.Cancel = true;
-            StopFolderSync();
+            closingReader = true;
+            await Task.Yield();
+            if (viewer != null) viewer.Root.IsHitTestVisible = false;
+            viewer?.SavePosition();
             await WaitForSyncDatabase(default);
+            if (!await Writes.Flush())
+            {
+                if (viewer != null) viewer.Root.IsHitTestVisible = true;
+                closingReader = false;
+                return;
+            }
+            StopFolderSync();
+            closingReader = false;
+            viewer?.Dispose();
+            viewer = null;
             Close();
         };
         Closed += (_, _) =>
@@ -538,8 +556,10 @@ public sealed partial class MainWindow : Window
         return picker.FileName;
     }
 
-    private void Show(string name)
+    private async void Show(string name)
     {
+        if (closingReader) return;
+        if (viewer is { } previous && (!await previous.FinishReading() || viewer != previous)) return;
         if (conference == null && name is not ("Library" or "Settings"))
             name = "Library";
         viewer?.Dispose();

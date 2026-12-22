@@ -374,6 +374,8 @@ try {
         Capture-Review 'long-deck-last-slide'
         foreach($name in 'Pen','Text','Eraser','Pan','Pen color','Pen thickness'){Assert-Visible $name}
         if($KeyboardNavigator){Tab-To 'Back to agenda';Send-TestKey '{ENTER}'} else {Invoke-Control 'Back to agenda'}
+        # The title and deck picker are also present while the reader drains its saves.
+        $null=Find-Control 'Conference day'
         $null=Find-Control 'Tracking workshop'
         if($LongNavigator){
             $cancelled=$listener.AcceptTcpClientAsync()
