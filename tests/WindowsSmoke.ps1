@@ -278,9 +278,14 @@ try {
                 $null=Find-Control 'Operation canceled.'
                 $null=Find-Control 'Tracking workshop'
             } finally {$cancelled.Result.Dispose()}
+            Invoke-Control 'Actions for Tracking workshop'
+            Invoke-Control 'Materials and details'
+            Assert-Visible 'Default deck · Conference slides   ·   Available offline'
+            Invoke-Control 'Set as default'
+            Assert-Visible 'Default deck · Supplementary slides'
+            Invoke-Control '‹ Back to Agenda'
             $accept=$listener.AcceptTcpClientAsync()
-            Invoke-Control 'Choose slide deck for Tracking workshop'
-            Invoke-Control 'Supplementary slides'
+            Invoke-Control 'Tracking workshop'
             if(!$accept.Wait(5000)){throw 'The selected deck did not start downloading.'}
             $client=$accept.Result
             try {
