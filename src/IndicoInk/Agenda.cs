@@ -9,6 +9,7 @@ namespace IndicoInk;
 public sealed partial class MainWindow
 {
     private readonly Dictionary<(string Event, string Day), double> agendaOffsets = [];
+    private readonly Dictionary<(string Event, string Section), (string Id, double Offset, double Top)> listPositions = [];
     private string? revealTalk;
     private bool localTime;
     private string agendaFilter = "All";
@@ -76,7 +77,8 @@ public sealed partial class MainWindow
             HorizontalContentAlignment = HorizontalAlignment.Stretch,
             VerticalContentAlignment = VerticalAlignment.Stretch,
         };
-        void Populate(double restoreList = 0)
+        var listKey = (ev.Url, name);
+        void Populate(double? restoreList = null)
         {
             IEnumerable<Talk> matches = displayTalks;
             if (name == "Bookmarks")
@@ -135,8 +137,17 @@ public sealed partial class MainWindow
             {
                 bool linked = t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/");
                 var slideCount = t.Materials.Count(m => m.IsSlide);
+                Border? source = null;
+                void Remember()
+                {
+                    if (name == "Agenda" || source?.IsLoaded != true || results.Content is not ScrollViewer view)
+                        return;
+                    var top = source.TransformToVisual(view).TransformPoint(default).Y;
+                    listPositions[listKey] = (t.Id, view.VerticalOffset, top);
+                }
                 var card = Btn(t.Title, () =>
                 {
+                    Remember();
                     if (name is "Bookmarks" or "Annotated") { Reveal(t); return; }
                     if (linked) { OpenLinkedAgenda(t, false); return; }
                     var material = DefaultDeck(t);
@@ -163,6 +174,8 @@ public sealed partial class MainWindow
                     facts.Add(notes == 1 ? "1 annotated page" : $"{notes} annotated pages");
                 if (t.Archived) facts.Add("Removed upstream");
                 if (facts.Count > 0) lines.Children.Add(Caption(string.Join("  ·  ", facts)));
+                if (name is "Bookmarks" or "Annotated")
+                    lines.Children.Add(Caption("Show on agenda"));
                 card.Content = lines;
                 card.Style = UiStyle("SubtleButtonStyle");
                 card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
@@ -189,7 +202,7 @@ public sealed partial class MainWindow
                 actions.Spacing = 8;
                 var star = IconButton(bookmarks.Contains(t.Id) ? Symbol.SolidStar : Symbol.OutlineStar,
                     (bookmarks.Contains(t.Id) ? "Remove bookmark for " : "Bookmark ") + t.Title,
-                    () => ToggleBookmark(t));
+                    () => { Remember(); ToggleBookmark(t); });
                 star.Style = (Style)Application.Current.Resources["SubtleButtonStyle"];
                 actions.Children.Add(star);
                 if (name == "Agenda" && !linked && t.Materials.Count > 0)
@@ -202,10 +215,10 @@ public sealed partial class MainWindow
                 if (linked)
                     choices.Add(Command("Open in IndicoInk", () => OpenLinkedAgenda(t)));
                 else
-                    choices.Add(Command("Open notebook", () => SwitchWorkspace(t, null)));
-                choices.Add(Command("Materials and details", () => Details(t)));
+                    choices.Add(Command("Open notebook", () => { Remember(); SwitchWorkspace(t, null); }));
+                choices.Add(Command("Materials and details", () => { Remember(); Details(t); }));
                 if (name != "Agenda")
-                    choices.Add(Command("Show on agenda", () => Reveal(t)));
+                    choices.Add(Command("Show on agenda", () => { Remember(); Reveal(t); }));
                 var url = linked && t.LinkedAgenda.Length > 0 ? t.LinkedAgenda : t.Url;
                 var browser = Command("Open in browser", () => Run(_ => Launch(url)));
                 browser.Icon = new FontIcon { Glyph = "\uE8A7" };
@@ -241,7 +254,7 @@ public sealed partial class MainWindow
                     Grid.SetColumnSpan(picker, 2);
                     g.Children.Add(picker);
                 }
-                return Surface(g, 4);
+                return source = Surface(g, 4);
             }
             if (name != "Agenda")
             {
@@ -253,7 +266,26 @@ public sealed partial class MainWindow
                         """<DataTemplate xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"><ContentControl HorizontalContentAlignment="Stretch" IsTabStop="False"/></DataTemplate>""")
                 };
                 list.ElementPrepared += (_, e) => ((ContentControl)e.Element).Content = Card(entries[e.Index]);
-                results.Content = RestoredList(list, restoreList);
+                var saved = listPositions.GetValueOrDefault(listKey);
+                var view = RestoredList(list, restoreList ?? saved.Offset);
+                // Sync refreshes pass the live scroll offset. On return from an action,
+                // anchor the same card even when new annotations change row heights.
+                if (restoreList == null && listPositions.Remove(listKey))
+                {
+                    var index = entries.FindIndex(t => t.Id == saved.Id);
+                    if (index >= 0)
+                        view.Loaded += (_, _) => view.DispatcherQueue.TryEnqueue(() =>
+                        {
+                            if (!view.IsLoaded || !ReferenceEquals(results.Content, view)) return;
+                            var item = list.GetOrCreateElement(index);
+                            view.UpdateLayout();
+                            if (item is not ContentControl { Content: Border surface } || !surface.IsLoaded)
+                                return;
+                            var top = surface.TransformToVisual(view).TransformPoint(default).Y;
+                            view.ChangeView(null, Math.Max(0, view.VerticalOffset + top - saved.Top), null, true);
+                        });
+                }
+                results.Content = view;
                 return;
             }
             // Split the day into contiguous session blocks. Parallel blocks have a shared
@@ -451,6 +483,8 @@ public sealed partial class MainWindow
         {
             search.TextChanged += (_, _) =>
             {
+                if (query == search.Text) return;
+                listPositions.Remove(listKey);
                 query = search.Text;
                 Populate();
             };
@@ -778,9 +812,11 @@ public sealed partial class MainWindow
         }
     });
 
-    internal string ReaderBackLabel => section == "Search" ? "Back to search" : "Back to agenda";
+    private string ReaderOrigin => section is "Search" or "Bookmarks" or "Annotated" ? section : "Agenda";
 
-    internal void BackToAgenda() => Show(section == "Search" ? "Search" : "Agenda");
+    internal string ReaderBackLabel => "Back to " + ReaderOrigin.ToLowerInvariant();
+
+    internal void BackToAgenda() => Show(ReaderOrigin);
 
     internal void SwitchWorkspace(Talk t, Material? m) => Run(ct =>
     {

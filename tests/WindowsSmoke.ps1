@@ -565,6 +565,9 @@ try {
     if($timeline.Current.VerticallyScrollable){$timeline.SetScrollPercent(-1,0)}
     Capture-Review 'conference-compact'
     Invoke-Control 'Bookmarks'
+    Invoke-Control 'Actions for Tracking workshop'
+    Invoke-Control 'Open notebook'
+    Invoke-Control 'Back to bookmarks'
     $null=Find-Control 'Tracking workshop'
     Invoke-Control 'Tracking workshop'
     $null=Find-Control 'Conference day'
