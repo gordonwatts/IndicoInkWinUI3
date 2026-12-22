@@ -198,6 +198,8 @@ internal sealed partial class SlidePage
             row.Children.Add(Handle("Resize", "↔", true));
             return new ScrollViewer
             {
+                // Artwork.NotePaper stays light even when the surrounding app is dark.
+                RequestedTheme = ElementTheme.Light,
                 Content = row, HorizontalScrollMode = ScrollMode.Enabled,
                 HorizontalScrollBarVisibility = ScrollBarVisibility.Auto,
                 VerticalScrollMode = ScrollMode.Disabled, VerticalScrollBarVisibility = ScrollBarVisibility.Disabled,

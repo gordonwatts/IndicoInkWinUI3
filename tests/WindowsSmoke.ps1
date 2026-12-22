@@ -927,6 +927,14 @@ try {
     $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('First notebook page')
     (Find-Control 'Pen').SetFocus()
     $null=Find-Control 'Page 1 / 2'
+    if($ReviewDirectory){
+        # In dark mode compare with inline-text-edit. All three actions should
+        # be legible against the note paper before hovering on either surface.
+        Invoke-SavedNote 'First notebook page'
+        foreach($action in 'Delete','Cancel','Done'){Assert-Visible "$action note on page 1"}
+        Capture-Review 'notebook-text-edit'
+        Invoke-Control 'Cancel note on page 1'
+    }
     Invoke-Control 'Next page'
     $null=Find-Control 'Page 2 / 2'
     if((Find-Control 'Next page').Current.IsEnabled){throw 'Next should be disabled on the trailing blank page.'}
