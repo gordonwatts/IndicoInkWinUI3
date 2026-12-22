@@ -874,6 +874,22 @@ try {
     $null=Find-Control 'Tracking workshop'
     Invoke-Control 'Tracking workshop'
     $null=Find-Control 'Conference day'
+    # The first day's label now includes the annotation suffix. Check the
+    # actual bounds because UI Automation can invoke a clipped Next button.
+    foreach($width in 472,396,338){
+        Set-TestSize $width 405
+        Assert-Visible 'Previous day'
+        Assert-Visible 'Conference day'
+        Assert-Visible 'Next day'
+    }
+    Capture-Review 'conference-narrow-annotated'
+    Invoke-Control 'Next day'
+    $null=Find-Control 'Next-day roundtable'
+    Assert-Visible 'Previous day'
+    Invoke-Control 'Previous day'
+    $null=Find-Control 'Tracking workshop'
+    Set-TestSize 680 900
+    Assert-Visible 'Next day'
     Invoke-Control 'Settings'
     $null=Find-Control 'Edit color 1, Black'
     $selection=(Find-Control 'Settings').GetCurrentPattern([System.Windows.Automation.SelectionItemPattern]::Pattern)
