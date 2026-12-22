@@ -392,9 +392,7 @@ internal sealed partial class Workspace : IDisposable
                 Grid.SetColumnSpan(strip, narrow ? 4 : 1);
             };
             var reading = ReadingPane(bar, back, out var toggleTools);
-            var fullTools = Named(Btn("Tools", toggleTools), "Full screen slide tools");
-            fullTools.HorizontalAlignment = HorizontalAlignment.Right;
-            fullTools.VerticalAlignment = VerticalAlignment.Top;
+            var fullTools = FullscreenAction(Named(Btn("Tools", toggleTools), "Full screen slide tools"));
             fullTools.Margin = new Thickness(0, 0, 52, 0);
             content = reading;
             if (path == null)

@@ -696,7 +696,32 @@ try {
         Invoke-Control 'Talk actions'
         Invoke-Control 'Full screen (F11)'
         Assert-Visible 'Exit full screen'
+        Assert-Visible 'Full screen slide tools'
         Start-Sleep -Milliseconds 450
+        # UI Automation can find both buttons even when the text and glyph
+        # disappear on white paper. Check inside the borders before invoking.
+        if($ReviewDirectory){
+            Capture-Review 'fullscreen-white-page'
+            $image=[Drawing.Bitmap]::new((Join-Path $ReviewDirectory 'fullscreen-white-page.png'))
+            try {
+                $window=$win.Current.BoundingRectangle
+                foreach($name in 'Full screen slide tools','Exit full screen'){
+                    $box=(Find-Control $name).Current.BoundingRectangle
+                    $box.Offset(-$window.Left,-$window.Top)
+                    $box.Inflate(-$box.Width*.2,-$box.Height*.2)
+                    $min=1.0
+                    $max=0.0
+                    for($y=[int]$box.Top;$y -lt $box.Bottom;$y++){
+                        for($x=[int]$box.Left;$x -lt $box.Right;$x++){
+                            $brightness=$image.GetPixel($x,$y).GetBrightness()
+                            $min=[Math]::Min($min,$brightness)
+                            $max=[Math]::Max($max,$brightness)
+                        }
+                    }
+                    if($max-$min -lt .3){throw "$name blends into the page (brightness range $min to $max)."}
+                }
+            } finally {$image.Dispose()}
+        }
     }
     $target=Find-Control 'Slide1Link1' -ById
     if($Pointer){
