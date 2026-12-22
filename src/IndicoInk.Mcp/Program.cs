@@ -7,8 +7,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Server;
 using Windows.Data.Pdf;
 
-var folder = Environment.GetEnvironmentVariable("INDICOINK_NATIVE_DATA")
-    ?? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IndicoInk.Native");
+var folder = Library.ResolveFolder();
 var tools = new LibraryTools(folder, new Network(Credentials.Read));
 var options = new McpServerOptions
 {

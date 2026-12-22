@@ -14,11 +14,7 @@ public partial class App : Application
 
     protected override async void OnLaunched(LaunchActivatedEventArgs args)
     {
-        var folder = Environment.GetEnvironmentVariable("INDICOINK_NATIVE_DATA")
-            ?? Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "IndicoInk.Native"
-            );
+        var folder = Library.ResolveFolder();
         var name =
             "IndicoInk.Native."
             + Links.Hash(WindowsIdentity.GetCurrent().User!.Value + Path.GetFullPath(folder))[..24];

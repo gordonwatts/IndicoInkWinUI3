@@ -132,6 +132,25 @@ void Check(bool value, string message)
         throw new Exception(message);
     Console.WriteLine("PASS " + message);
 }
+const string dataVariable = "INDICOINK_NATIVE_DATA";
+var previousFolder = Environment.GetEnvironmentVariable(dataVariable);
+try
+{
+    foreach (var value in new[] { null, "", @"D:\library", @"D:\my saved conferences" })
+    {
+        Environment.SetEnvironmentVariable(dataVariable, value);
+        var expectedFolder = value ?? Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "IndicoInk.Native");
+        if (Library.ResolveFolder() != expectedFolder)
+            throw new Exception($"Unexpected library folder for '{value ?? "<unset>"}'.");
+    }
+}
+finally
+{
+    Environment.SetEnvironmentVariable(dataVariable, previousFolder);
+}
+Console.WriteLine("PASS library folder defaults and explicit overrides.");
+
 foreach (var dates in new[] { "June 12, 2026 - June 14, 2026", "June 12-14, 2026", "June 12 – June 14, 2026", "2026-06-12 – 2026-06-14" })
     Check(ExportName.Markdown("IndicoInk Summit", dates, "Opening / results: overview") ==
         "2026-06-12 - IndicoInk Summit - Opening results overview notes.md", "export name for " + dates);

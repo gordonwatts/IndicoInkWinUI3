@@ -9,15 +9,20 @@ static void Check(bool condition, string message)
         throw new InvalidDataException(message);
 }
 
-var root = Directory.CreateTempSubdirectory("IndicoInk-mcp-").FullName;
+var root = Directory.CreateTempSubdirectory("IndicoInk MCP checks ").FullName;
+const string dataVariable = "INDICOINK_NATIVE_DATA";
+var previousFolder = Environment.GetEnvironmentVariable(dataVariable);
 try
 {
+    Environment.SetEnvironmentVariable(dataVariable, root);
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(45));
     var ct = timeout.Token;
     const string url = "https://indico.example/event/9";
     var server = new LibraryTools(root, new Network(_ => null, new Fixture()));
     await server.AddConference(url + "/", ct);
-    using var desktop = new Library(root);
+    var folder = Library.ResolveFolder();
+    Check(folder == root, "Desktop override ignored");
+    using var desktop = new Library(folder);
     var conference = desktop.Get(url)!;
     Check(conference.Title == "Workshop", "New event unavailable on the second connection");
     Check(!desktop.TryAdd(conference with { Title = "Old" }), "Duplicate insertion");
@@ -33,7 +38,7 @@ try
         Arguments = [typeof(LibraryTools).Assembly.Location],
         EnvironmentVariables = new Dictionary<string, string?>
         {
-            ["INDICOINK_NATIVE_DATA"] = root,
+            [dataVariable] = root,
         },
     }), cancellationToken: ct);
     var tools = await client.ListToolsAsync(cancellationToken: ct);
@@ -121,6 +126,7 @@ try
 }
 finally
 {
+    Environment.SetEnvironmentVariable(dataVariable, previousFolder);
     Directory.Delete(root, true);
 }
 
