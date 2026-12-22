@@ -56,6 +56,17 @@ if (args is ["--verify-pen", var penFolder])
     Console.WriteLine("PASS continuous pen stroke persisted with varying pressure.");
     return;
 }
+if (args is ["--seed-fnal", var fnalFolder])
+{
+    // Reproduce the agenda click without depending on an independent metadata request.
+    const string conferenceUrl = "https://indico.fnal.gov/event/65068";
+    const string talkUrl = conferenceUrl + "/contributions/309340/";
+    using var store = new Library(fnalFolder);
+    var attachment = new Material("TaoHan.pdf", talkUrl + "attachments/185684/255690/TaoHan.pdf", "application/pdf");
+    store.Save(new(conferenceUrl, "FNAL public PDF check", "", "UTC",
+        [new("309340", "Tao Han", "", "", "", "2026-01-01 10:00", "", talkUrl, [attachment])]));
+    return;
+}
 if (args is ["--seed" or "--seed-navigator" or "--seed-list", var folder, var pdf])
 {
     using var store = new Library(folder);

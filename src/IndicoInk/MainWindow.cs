@@ -84,7 +84,7 @@ public sealed partial class MainWindow : Window
     {
         Db = library;
         Prefs = Db.Setting<Preferences>("preferences") ?? new();
-        Decks = new(Db, Net);
+        Decks = new(Db, Net, VerifyPdf);
         Title = "IndicoInk";
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "indicoink.ico");
         if (File.Exists(icon))

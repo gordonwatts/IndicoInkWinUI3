@@ -7,7 +7,8 @@ using Windows.Storage.Streams;
 
 namespace IndicoInk;
 
-internal sealed class Slides(Library library, Network network)
+internal sealed class Slides(Library library, Network network,
+    Func<Uri, Stream, CancellationToken, Task>? verifyPdf = null)
 {
     public async Task<string> Fetch(
         Book book,
@@ -125,7 +126,20 @@ internal sealed class Slides(Library library, Network network)
                     true
                 )
             )
-                await network.Read(url, Links.Event(book.Event), file, 500_000_000, ct, progress);
+            {
+                try
+                {
+                    await network.Read(url, Links.Event(book.Event), file, 500_000_000, ct, progress);
+                }
+                catch (BrowserVerificationException challenge) when (verifyPdf != null
+                    && challenge.Resource == url && url.Scheme == "https"
+                    && !material.IsPowerPoint && !material.IsGoogle
+                    && Links.Event(book.Event)?.Authority == url.Authority)
+                {
+                    // Keep the same staging, validation and revision checks as a direct GET.
+                    await verifyPdf(url, file, ct);
+                }
+            }
             if (!input.EndsWith(".pdf"))
             {
                 downloaded?.Invoke();
