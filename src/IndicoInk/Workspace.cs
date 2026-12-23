@@ -134,7 +134,11 @@ internal sealed partial class Workspace : IDisposable
             var choice = new ToggleMenuFlyoutItem
             {
                 Text = ColorName(hex),
-                Icon = new FontIcon { Glyph = "■", Foreground = new SolidColorBrush(InkColor(hex)) },
+                Icon = new PathIcon
+                {
+                    Data = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 16, 16) },
+                    Foreground = new SolidColorBrush(InkColor(hex)),
+                },
                 IsChecked = i == Host.Prefs.ColorIndex,
             };
             choice.Click += (_, _) =>
