@@ -405,10 +405,14 @@ internal sealed partial class Workspace : IDisposable
             SizeCommand(width, 72);
             var drawing = Row(tools, pens);
             drawing.Spacing = tools.Spacing = pens.Spacing = 4;
-            var strip = Surface(drawing, 5);
-            strip.Style = UiStyle("ReaderToolsSurface");
-            strip.HorizontalAlignment = HorizontalAlignment.Left;
-            strip.VerticalAlignment = VerticalAlignment.Center;
+            // Keep the opaque backing over slides in full screen, without adding
+            // a card frame or extra height around the 44 DIP header controls.
+            var strip = new Grid
+            {
+                HorizontalAlignment = HorizontalAlignment.Left,
+                VerticalAlignment = VerticalAlignment.Center,
+            };
+            strip.Children.Add(drawing);
             header.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
             Grid.SetColumn(actions, 3);
             Grid.SetColumn(strip, 2);
@@ -442,6 +446,7 @@ internal sealed partial class Workspace : IDisposable
             }
             placeDrawingTools = full =>
             {
+                strip.Style = full ? UiStyle("PageSurface") : null;
                 strip.VerticalAlignment = full ? VerticalAlignment.Top : VerticalAlignment.Center;
                 if (full)
                 {

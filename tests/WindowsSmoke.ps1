@@ -57,9 +57,14 @@ function Open-TestWindow {
     }
     $script:win=[System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle)
 }
-function Find-Control([string]$value,[switch]$ById){
+function Find-Control([string]$value,[switch]$ById,[switch]$Button){
     $property=if($ById){[System.Windows.Automation.AutomationElement]::AutomationIdProperty}else{[System.Windows.Automation.AutomationElement]::NameProperty}
     $condition=[System.Windows.Automation.PropertyCondition]::new($property,$value)
+    if($Button){
+        # A visible tooltip can have the same name and different bounds.
+        $condition=[System.Windows.Automation.AndCondition]::new($condition,
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
+    }
     for($i=0;$i -lt 65;$i++){
         $el=$win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
         if($el){return $el}
@@ -71,6 +76,10 @@ function Find-Control([string]$value,[switch]$ById){
 }
 function Invoke-Control([string]$name){
     $el=Find-Control $name
+    if($el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text){
+        # A talk's label may appear just before its enclosing button.
+        $el=Find-Control $name -Button
+    }
     $matches=$win.FindAll([System.Windows.Automation.TreeScope]::Descendants,
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name))
     foreach($match in $matches){
@@ -735,17 +744,21 @@ try {
             $color=switch($tool){'Text'{'Text note color'} 'Pen'{'Pen color'} default{'Annotation color'}}
             $boxes=@{}
             foreach($name in 'Back to agenda','Slide tools and navigation','Notebook','Export talk notes…','Talk actions','Pen','Text','Eraser','Pan',$color,'Pen thickness'){
-                $box=(Find-Control $name).Current.BoundingRectangle
+                $box=(Find-Control $name -Button).Current.BoundingRectangle
                 $boxes[$name]=$box
                 $anchor=if($width -eq 740 -and $boxes.ContainsKey('Pen')){$boxes['Pen']}else{$boxes['Back to agenda']}
                 if($box.IsEmpty -or [Math]::Abs($box.Top-$anchor.Top) -gt 2 -or [Math]::Abs($box.Bottom-$anchor.Bottom) -gt 2){
-                    throw "Misaligned $name at width $width with $tool selected."
+                    Capture-Review "misaligned-$width"
+                    throw "Misaligned $name at width $width with $tool selected. Bounds $box vs $anchor."
                 }
             }
             foreach($name in 'Back to agenda','Talk actions','Text','Eraser','Pan'){
                 if([Math]::Abs($boxes[$name].Width-$boxes['Pen'].Width) -gt 2){throw "Unexpected icon width for $name."}
             }
             if([Math]::Abs($boxes[$color].Width-$boxes['Pen thickness'].Width) -gt 2){throw 'Pen menu widths differ.'}
+            foreach($name in 'Pen','Text','Eraser','Pan',$color,'Pen thickness'){
+                if([Math]::Abs($boxes[$name].Height-$boxes['Notebook'].Height) -gt 2){throw "$name and Notebook differ in height at width $width."}
+            }
         }
     }
     $all=Find-Control 'SlideNumbers' -ById
@@ -778,6 +791,14 @@ try {
         Assert-Visible 'Exit full screen'
         Assert-Visible 'Full screen slide tools'
         Start-Sleep -Milliseconds 450
+        $pen=(Find-Control 'Pen').Current.BoundingRectangle
+        foreach($name in 'Text','Eraser','Pan','Pen color','Pen thickness'){
+            Assert-Visible $name
+            $box=(Find-Control $name).Current.BoundingRectangle
+            if([Math]::Abs($box.Top-$pen.Top) -gt 2 -or [Math]::Abs($box.Bottom-$pen.Bottom) -gt 2){
+                throw "Misaligned $name in full screen."
+            }
+        }
         # UI Automation can find both buttons even when the text and glyph
         # disappear on white paper. Check inside the borders before invoking.
         if($ReviewDirectory){
