@@ -464,6 +464,16 @@ try {
             [System.Windows.Forms.Cursor]::Position=[Drawing.Point]::new($x,$y)
             $checkHover.Invoke()
         } finally {[System.Windows.Forms.Cursor]::Position=$previousCursor}
+        $eraser=(Find-Control 'Eraser').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        $penTool=(Find-Control 'Pen').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        [SmokePointer]::HoverEraser($proc.MainWindowHandle,$x,$y,[Action[bool]]{
+            param($erasing)
+            for($i=0;$i -lt 30;$i++){
+                if(($eraser.Current.ToggleState -eq 'On') -eq $erasing -and ($penTool.Current.ToggleState -eq 'On') -ne $erasing){return}
+                Start-Sleep -Milliseconds 50
+            }
+            throw "Unexpected tool indicator during pen hover (erasing=$erasing)."
+        })
         [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$true,$checkHover)
         if([Math]::Abs($scroll.Current.VerticalScrollPercent-$pos) -gt .2){throw 'The pen scrolled the slide.'}
         Invoke-Control 'Text'

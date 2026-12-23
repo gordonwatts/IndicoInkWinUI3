@@ -464,6 +464,7 @@ internal sealed partial class Workspace : IDisposable
         head.Margin = new Thickness(3, 1, 3, 1);
         readerHeading = head;
         Root = layout;
+        AttachEraserFeedback(layout);
         // Pane-wide shortcuts stay active without creating a tooltip over the paper.
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         scroll.SizeChanged += (_, _) =>
@@ -563,12 +564,76 @@ internal sealed partial class Workspace : IDisposable
     {
         TextPage?.FinishText(true);
         Tool = name;
-        if (referenceTools != null) referenceTools.Content = name;
         UpdateColorLabel();
-        foreach (var (label, button) in toolButtons)
-            button.IsChecked = label == name;
+        UpdateToolIndicator();
         foreach (var page in pages) page.UpdateTool();
         toolFlyout?.Hide();
+    }
+
+    private uint? eraserPointer;
+
+    private void UpdateToolIndicator()
+    {
+        var indicated = eraserPointer.HasValue ? "Eraser" : Tool;
+        foreach (var (label, button) in toolButtons)
+            button.IsChecked = label == indicated;
+        if (referenceTools != null) referenceTools.Content = indicated;
+    }
+
+    private void AttachEraserFeedback(Grid layout)
+    {
+        // Keep the icon outside the zooming roll and offset it from the tip so
+        // the target remains visible at every zoom level.
+        var position = new TranslateTransform();
+        var badge = new Border
+        {
+            Child = new FontIcon { Glyph = "\uE75C", FontSize = 16 },
+            Background = (Brush)Application.Current.Resources["SolidBackgroundFillColorBaseBrush"],
+            BorderBrush = (Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
+            BorderThickness = new Thickness(1), CornerRadius = new CornerRadius(5),
+            Width = 24, Height = 24, HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top, RenderTransform = position,
+            IsHitTestVisible = false, Visibility = Visibility.Collapsed
+        };
+        Grid.SetRowSpan(badge, 2);
+        layout.Children.Add(badge);
+
+        void Clear()
+        {
+            if (eraserPointer == null) return;
+            eraserPointer = null;
+            badge.Visibility = Visibility.Collapsed;
+            UpdateToolIndicator();
+        }
+        void Leave(object sender, PointerRoutedEventArgs e)
+        {
+            if (e.Pointer.PointerId == eraserPointer) Clear();
+        }
+        void Track(object sender, PointerRoutedEventArgs e)
+        {
+            if (e.Pointer.PointerDeviceType != Microsoft.UI.Input.PointerDeviceType.Pen) return;
+            var point = e.GetCurrentPoint(layout);
+            if (!point.Properties.IsInRange || !SlidePage.IsEraser(point) ||
+                (PageStart > 0 && e.GetCurrentPoint(roll).Position.Y < PageStart))
+            {
+                Leave(sender, e);
+                return;
+            }
+            position.X = point.Position.X + (point.Position.X + 32 > layout.ActualWidth ? -32 : 8);
+            position.Y = point.Position.Y + (point.Position.Y < 32 ? 8 : -32);
+            if (eraserPointer == e.Pointer.PointerId) return;
+            eraserPointer = e.Pointer.PointerId;
+            badge.Visibility = Visibility.Visible;
+            UpdateToolIndicator();
+        }
+
+        // Ink, links and note cards can handle the event before it reaches the roll.
+        foreach (var routed in new[] { UIElement.PointerEnteredEvent, UIElement.PointerMovedEvent,
+            UIElement.PointerPressedEvent, UIElement.PointerReleasedEvent })
+            roll.AddHandler(routed, new PointerEventHandler(Track), true);
+        roll.PointerExited += Leave;
+        roll.AddHandler(UIElement.PointerCanceledEvent, new PointerEventHandler(Leave), true);
+        roll.Unloaded += (_, _) => Clear();
     }
 
     internal void SaveText()
