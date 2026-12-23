@@ -5,6 +5,8 @@
 </PropertyGroup>
 <ItemGroup>
 <PackageReference Include="PdfPig" Version="0.1.16" />
+<PackageReference Include="Tomlyn" Version="2.11.6" />
+<Compile Include="../../src/IndicoInk/McpRegistration.cs" Link="McpRegistration.cs"/>
 <ProjectReference Include="../../src/IndicoInk.Core/IndicoInk.Core.csproj"/>
 <FrameworkReference Include="Microsoft.WindowsDesktop.App"/>
 <Compile Include="../../src/IndicoInk/Slides.cs" Link="Slides.cs"/>
