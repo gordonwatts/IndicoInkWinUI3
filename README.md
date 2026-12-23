@@ -107,7 +107,10 @@ The installed app registers the Windows execution alias `IndicoInk.Mcp.exe` so c
 
 For other stdio clients, configure the packaged executable as the command without arguments.
 
-- `list_conferences()` returns saved event URLs. Use the exact returned URL for subsequent calls.
+- `list_conferences()` returns saved meetings in library order, which includes additions and refreshes. Use the exact returned URL for subsequent calls.
+  - `list_conferences(sortBy="lastOpened", limit=5)` lists the five most recently opened agendas on this device, including meetings without notes.
+  - `list_conferences(annotatedOnly=true, sortBy="lastAnnotated", limit=5)` lists the five meetings with notes edited most recently. Ink and text edits on slides and notebook pages count, including erasing, undo and redo. Sync carries the original edit time.
+  - Both timestamps are ISO 8601 UTC or `null` for unknown history, including meetings saved before tracking began. Explicit time sorts put unknowns last, with URL breaking ties. The default is newest first. Pass `order="asc"` for oldest first. The optional positive limit applies after filtering and sorting.
 - `add_conference(url)` imports an HTTPS Indico event with the current user's saved credentials. Existing events are left alone. Reopen the Library view to see new events. Use the desktop app for web agendas and API key setup.
 - `list_talks(url, annotatedOnly=true)` finds talks with saved annotations. Omit the filter to list all talks.
 - `search_talks()` searches saved metadata across conferences. See the examples below.

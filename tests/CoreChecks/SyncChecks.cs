@@ -275,6 +275,7 @@ internal static class SyncChecks
                 shared = Note("Shared text");
                 tablet.Change(tablet.Open(original), [new(1, null, shared)]);
                 tablet.Change(tablet.Open(notebook), [new(1, null, Note("First page"))]);
+                tablet.Touch(source.Event);
                 tablet.SetSlideLink(tablet.Open(notebook), 1, new(original.Deck, original.Version!, 1));
                 check(tablet.SyncPreview() == (1, 1, 3), "pairing preview counts the agendas, bookmarks and marked pages");
                 tablet.ConnectSync(new(folder, workspace));
@@ -300,6 +301,11 @@ internal static class SyncChecks
                     && restarted.PendingSync == 0, "interrupted delivery recovers once without echo after restart");
             }
             await Receive(laptop, reverse: true);
+            var initial = reopened.ConferenceHistory().Single();
+            var received = laptop.ConferenceHistory().Single();
+            check(initial.LastOpened != null && received.LastOpened == null
+                && initial.LastAnnotated != null && received.LastAnnotated == initial.LastAnnotated,
+                "sync seeds original edit times but keeps opens local");
             check(laptop.Events().Single().Url == source.Event && laptop.Bookmarks(source.Event).Contains(source.Talk),
                 "a fresh profile discovers the agenda and bookmark");
             check(!File.Exists(laptop.CachePath(original)) && laptop.Marks(laptop.Open(original), 1).Single().Text == "Shared text",
@@ -340,10 +346,13 @@ internal static class SyncChecks
             check(laptop.Pages(laptop.Open(newer)).Count == 0, "updated bytes open with a separate annotation workspace");
             await Publish(reopened);
             await Publish(laptop);
+            var latestEdit = new[] { reopened, laptop }.Max(db => db.ConferenceHistory().Single().LastAnnotated);
             await Receive(reopened, reverse: true);
             await Receive(laptop);
             foreach (var device in new[] { reopened, laptop })
             {
+                check(device.ConferenceHistory().Single().LastAnnotated == latestEdit,
+                    "concurrent edits retain the newest original timestamp despite reverse delivery");
                 var merged = device.Marks(device.Open(original), 1);
                 check(merged.Count == 4 && merged.Select(m => m.Text).OfType<string>().Order().SequenceEqual(
                     new[] { "Laptop text", "Tablet text" }), "offline strokes merge and both edited text notes survive");

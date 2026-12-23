@@ -36,6 +36,7 @@ public sealed partial class Library : IDisposable
             PRAGMA foreign_keys=ON;
             PRAGMA journal_mode=WAL;
             CREATE TABLE IF NOT EXISTS events(url TEXT PRIMARY KEY, data TEXT NOT NULL, opened INTEGER NOT NULL);
+            CREATE TABLE IF NOT EXISTS event_activity(event TEXT PRIMARY KEY REFERENCES events ON DELETE CASCADE, last_opened INTEGER, last_annotated INTEGER);
             CREATE TABLE IF NOT EXISTS talks(event TEXT REFERENCES events ON DELETE CASCADE, id TEXT, bookmark INTEGER DEFAULT 0, selected TEXT DEFAULT '', PRIMARY KEY(event,id));
             CREATE TABLE IF NOT EXISTS books(id INTEGER PRIMARY KEY, event TEXT, talk TEXT, deck TEXT, view TEXT, UNIQUE(event,talk,deck), FOREIGN KEY(event,talk) REFERENCES talks ON DELETE CASCADE);
             CREATE TABLE IF NOT EXISTS marks(book INTEGER REFERENCES books ON DELETE CASCADE, page INTEGER, id TEXT, data TEXT, PRIMARY KEY(book,page,id));
@@ -157,12 +158,40 @@ public sealed partial class Library : IDisposable
         Rows("SELECT data FROM events WHERE url=$p0", r => Parse<Conference>(r.GetString(0)), url)
             .FirstOrDefault();
 
-    public void Touch(string url) =>
+    // The legacy library sort key also advances on import, add and refresh.
+    // Only a user opening an agenda supplies reliable last-opened history.
+    public void Touch(string url) => Atomic(() =>
         Exec(
-            "UPDATE events SET opened=$p1 WHERE url=$p0; DELETE FROM sync_hidden WHERE event=$p0",
+            """
+            UPDATE events SET opened=$p1 WHERE url=$p0;
+            DELETE FROM sync_hidden WHERE event=$p0;
+            INSERT INTO event_activity(event,last_opened) SELECT url,$p1 FROM events WHERE url=$p0
+            ON CONFLICT(event) DO UPDATE SET last_opened=excluded.last_opened;
+            """,
             url,
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
-        );
+        ));
+
+    private void RecordAnnotationTime(string url, long timestamp) => Exec(
+        """
+        INSERT INTO event_activity(event,last_annotated) VALUES($p0,$p1)
+        ON CONFLICT(event) DO UPDATE SET last_annotated=excluded.last_annotated
+        WHERE last_annotated IS NULL OR last_annotated < excluded.last_annotated
+        """, url, timestamp);
+
+    public List<ConferenceActivity> ConferenceHistory() => Rows(
+        """
+        SELECT e.url,json_extract(e.data,'$.Title'),json_extract(e.data,'$.Dates'),
+               a.last_opened,a.last_annotated,
+               EXISTS(SELECT 1 FROM books b JOIN marks m ON m.book=b.id WHERE b.event=e.url)
+        FROM events e LEFT JOIN event_activity a ON a.event=e.url
+        WHERE e.url NOT IN (SELECT event FROM sync_hidden)
+        ORDER BY e.opened DESC,e.url
+        """,
+        r => new ConferenceActivity(r.GetString(0), r.GetString(1), r.GetString(2),
+            r.IsDBNull(3) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)),
+            r.IsDBNull(4) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(4)),
+            r.GetBoolean(5)));
 
     // Keep related reads on one WAL snapshot. Release it before PDF rendering or I/O.
     public T ReadSnapshot<T>(Func<T> read)
@@ -548,7 +577,9 @@ public sealed partial class Library : IDisposable
             return;
         Atomic(() =>
         {
-            if (BookFor(id).IsNotebook)
+            var book = BookFor(id);
+            RecordAnnotationTime(book.Event, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
+            if (book.IsNotebook)
                 foreach (var page in edits.Where(e => e.After != null).Select(e => e.Page).Distinct())
                     EnsureNotebookPage(id, page);
             foreach (var edit in edits)
@@ -576,6 +607,7 @@ public sealed partial class Library : IDisposable
             return null;
         Atomic(() =>
         {
+            RecordAnnotationTime(BookFor(id).Event, DateTimeOffset.UtcNow.ToUnixTimeMilliseconds());
             foreach (
                 var edit in redo ? entry.Edits.AsEnumerable() : entry.Edits.AsEnumerable().Reverse()
             )
