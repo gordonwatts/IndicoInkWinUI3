@@ -13,8 +13,8 @@ Baseline: [IndicoInk main at 2ce5c20](https://github.com/gordonwatts/IndicoInk/t
 - [x] Talk notebooks, blank note pages, resizable reference pane and reference slide selection.
 - [x] Event/talk Markdown with embedded annotated slide and notebook PNGs, source links and PDF link extraction. Save through a native file dialog.
 - [x] Configurable webpage agenda extraction, source link validation, incremental-build filtering, PDF link menu, copy, download and linked-event opening.
-- [x] Optional, read-only import of Electron conferences, bookmarks, deck choices, current page, editable annotations and cached PDFs. Repeat imports preserve edits and deletions. Imported notes start with native undo history.
-- [x] Core regression checks for event mapping, persistence, refresh, history, deletion, redirected credentials, migration and webpage extraction.
+- [x] Preserve annotations when an original PDF is missing. Downloading a replacement keeps those annotations separate from the new slides.
+- [x] Core regression checks for event mapping, persistence, refresh, history, deletion, redirected credentials and webpage extraction.
 
 - [x] Verify an updated PDF before switching cached versions. Replacement of annotated content requires an explicit decision. A failed fetch leaves the working copy available.
 - [x] Exercise the library, editable text, undo/redo, offline restart, second notebook page, reference slide and combined Markdown export through the running WinUI application.
