@@ -1,4 +1,4 @@
-param([string]$Configuration='Debug', [switch]$Pointer, [switch]$Digitizer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink, [switch]$LongNavigator, [switch]$KeyboardNavigator, [switch]$ListPosition, [switch]$DownloadRetry)
+param([string]$Configuration='Debug', [switch]$Pointer, [switch]$Digitizer, [switch]$TextGestures, [switch]$ExportDialogs, [string]$Executable, [string]$ReviewDirectory, [uri]$PublicConference, [switch]$BrowserLink, [switch]$LongNavigator, [switch]$KeyboardNavigator, [switch]$ListPosition, [switch]$DownloadRetry, [switch]$McpSettings)
 $ErrorActionPreference='Stop'
 Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes,WindowsBase
 Add-Type -Path "$PSScriptRoot/SmokePointer.cs"
@@ -173,6 +173,46 @@ function Close-TestWindow {
 }
 try {
     $timer=[Diagnostics.Stopwatch]::StartNew()
+    if($McpSettings){
+        # Only the test window inherits the fixture profile and empty CLI search path.
+        $config=New-Item -ItemType Directory -Path (Join-Path $env:INDICOINK_NATIVE_DATA 'MCP clients')
+        $codex=Join-Path $config 'config.toml'
+        $claude=Join-Path $config '.claude.json'
+        $entry="[mcp_servers.indicoink]`ncommand = 'C:\Moved folder\IndicoInk.Mcp.exe'"
+        Set-Content $codex $entry
+        Set-Content $claude '{"mcpServers":{"indicoink":{"command":"IndicoInk.Mcp.exe"}}}'
+        $saved=$env:CODEX_HOME,$env:CLAUDE_CONFIG_DIR,$env:PATH
+        try {
+            $env:CODEX_HOME=$env:CLAUDE_CONFIG_DIR=$env:PATH=$config.FullName
+            Open-TestWindow
+        } finally { $env:CODEX_HOME,$env:CLAUDE_CONFIG_DIR,$env:PATH=$saved }
+        $null=Find-Control 'Open agenda for Native test conference'
+        $open=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Open Navigation')
+        if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$open)){Invoke-Control 'Open Navigation'}
+        Invoke-Control 'Settings'
+        function Start-McpRemoval($client){
+            Invoke-Control "Remove MCP server from $client"
+            $null=Find-Control "Remove MCP server from ${client}?"
+            Start-Sleep -Milliseconds 300
+        }
+        Start-McpRemoval 'Codex'
+        Invoke-Control 'Cancel'
+        Start-Sleep -Milliseconds 500
+        Start-McpRemoval 'Codex'
+        Invoke-Control 'Remove'
+        $null=Find-Control 'Install codex.exe on PATH and restart IndicoInk.'
+        if((Get-Content -Raw $codex).Trim() -ne $entry){throw 'Missing CLI or cancellation changed the registration.'}
+        Start-McpRemoval 'Codex'
+        Set-Content $codex $entry.Replace('IndicoInk.Mcp.exe','other.exe')
+        Invoke-Control 'Remove'
+        $null=Find-Control 'Another server uses the name indicoink.'
+        Start-McpRemoval 'Claude Code'
+        Set-Content $claude '{}'
+        Invoke-Control 'Remove'
+        if(!(Find-Control 'Install MCP server for Claude Code').Current.IsEnabled){throw 'Install stayed disabled after external removal.'}
+        Write-Output 'PASS MCP removal cancellation, missing CLI, changed registration and external removal.'
+        return
+    }
     Open-TestWindow
     $null=Find-Control 'Open agenda for Native test conference'
     $timer.Stop()

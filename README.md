@@ -103,7 +103,9 @@ pwsh -File scripts/CompareMemory.ps1 -Electron <reference-exe> -Native <native-e
 
 The Windows installer and portable ZIP include the self-contained server in `Mcp\IndicoInk.Mcp.exe`. In **Settings → MCP server**, choose **Install MCP server for Codex** or **Install MCP server for Claude Code** and confirm. Restart that client. Each button calls the corresponding CLI for the current user. Install `codex.exe` or `claude.exe` on PATH first. Only register with a trusted client. The server can use your saved credentials to add events and can export private notes even when the desktop app is closed.
 
-The installed app registers the Windows execution alias `IndicoInk.Mcp.exe` so client settings can survive app updates. Enable that alias in Windows Settings if necessary. The portable app registers the absolute executable path. If you move it, remove the old entry and register again. To unregister, run `codex mcp remove indicoink` or `claude mcp remove --scope user indicoink`.
+The installed app registers the Windows execution alias `IndicoInk.Mcp.exe` so client settings can survive app updates. Enable that alias in Windows Settings if necessary. The portable app registers the absolute executable path. If you move it, remove the old entry and register again.
+
+To unregister, choose **Remove** beside the installed client in **Settings → MCP server**, confirm, then restart that client. This works even if the old server executable is gone. It removes only the selected client’s user registration, leaving project settings and notes intact. The equivalent commands are `codex mcp remove indicoink` and `claude mcp remove --scope user indicoink`.
 
 For other stdio clients, configure the packaged executable as the command without arguments.
 
