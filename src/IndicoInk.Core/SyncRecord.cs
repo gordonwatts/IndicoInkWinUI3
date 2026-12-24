@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 
 namespace IndicoInk.Core;
 
@@ -11,7 +12,8 @@ internal sealed record SyncKey(
 internal sealed record SyncBatch(Guid Id, SyncRecord[] Records);
 
 internal sealed record SyncRecord(
-    Guid Workspace, Guid Id, SyncKey Key, Guid[] Parents, string? Value, string? Branch = null)
+    Guid Workspace, Guid Id, SyncKey Key, Guid[] Parents, string? Value, string? Branch = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LastAnnotated = null)
 {
     internal const int MaxBytes = 8 * 1024 * 1024;
 
@@ -24,6 +26,9 @@ internal sealed record SyncRecord(
             || Parents == null || Parents.Length > 1024 || Parents.Distinct().Count() != Parents.Length
             || Parents.Contains(Id) || Parents.Contains(Guid.Empty) || !Address(Key.Event))
             throw new InvalidDataException("Invalid sync record identity.");
+        if (LastAnnotated is long time && (Key.Kind != "mark" || time < 0
+            || time > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()))
+            throw new InvalidDataException("Invalid annotation timestamp.");
         if (Key.Kind is "conference" or "bookmark")
         {
             if (Key != (Key.Kind == "conference" ? new("conference", Key.Event)

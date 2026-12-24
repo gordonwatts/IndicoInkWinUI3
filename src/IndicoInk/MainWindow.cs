@@ -868,8 +868,8 @@ public sealed partial class MainWindow : Window
                 return;
             }
         }
-        else
-            Db.Touch(saved.Url);
+        if (!refresh)
+            Db.Touch(next!.Url);
         bool same = conference?.Url == next!.Url;
         conference = next;
         if (!same)
