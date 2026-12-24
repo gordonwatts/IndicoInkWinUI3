@@ -31,11 +31,11 @@ Select **Full screen** in the talk header to hide the window chrome and read fro
 
 PowerPoint attachments require desktop PowerPoint for the initial conversion. Cached PDFs work offline.
 
-## Local data and migration
+## Local data and backups
 
 The portable app stores its library in `%LOCALAPPDATA%\IndicoInk.Native`. **Settings → Open data folder** opens the active location. Set `INDICOINK_NATIVE_DATA` to use a separate profile. To back up the editable library, close the app and copy the entire data folder, including its deck cache.
 
-**Settings → Import from Electron** opens an existing `indicoink-persistence.sqlite3` database read-only. The import copies conference metadata, bookmarks, selected decks, cached PDFs, current page, pen strokes, typed notes and notebooks. Keep the adjacent `deck-cache` folder with the database when importing a backup. Repeating an import preserves native edits and deletions. Imported work starts with a fresh undo history and fit-width zoom. Enter credentials in the native app. It keeps keys in the Windows user's credential store, separate from the database and backups.
+Previously imported conferences, cached slides and annotations remain in the native library. You can use them without the original Electron database or cache. The app keeps keys in the Windows user's credential store, separate from the database and backups.
 
 A refresh preserves annotated material that disappeared upstream. **Materials and details → Check for updated slides** compares the downloaded content with the cached PDF and asks before replacing an annotated version. Ordinary webpage agendas use a configurable Responses endpoint. The app asks before sending the agenda page and previous talk identifiers, titles and times for extraction.
 
@@ -107,9 +107,12 @@ The installed app registers the Windows execution alias `IndicoInk.Mcp.exe` so c
 
 To unregister, choose **Remove** beside the installed client in **Settings → MCP server**, confirm, then restart that client. This works even if the old server executable is gone. It removes only the selected client’s user registration, leaving project settings and notes intact. The equivalent commands are `codex mcp remove indicoink` and `claude mcp remove --scope user indicoink`.
 
-For other stdio clients, configure the packaged executable as the command without arguments.
+For other stdio clients, hover over the ⓘ beside **Settings → MCP server** to see the startup command. Click or tap it and choose **Copy executable path**. Paste that path into your client's command field, choose stdio and leave the arguments empty.
 
-- `list_conferences()` returns saved event URLs. Use the exact returned URL for subsequent calls.
+- `list_conferences()` returns saved meetings in library order, which includes additions and refreshes. Use the exact returned URL for subsequent calls.
+  - `list_conferences(sortBy="lastOpened", limit=5)` lists the five most recently opened agendas on this device, including meetings without notes.
+  - `list_conferences(annotatedOnly=true, sortBy="lastAnnotated", limit=5)` lists the five meetings with notes edited most recently. Ink and text edits on slides and notebook pages count, including erasing, undo and redo. Sync carries the original edit time.
+  - Both timestamps are ISO 8601 UTC or `null` for unknown history, including meetings saved before tracking began. Explicit time sorts put unknowns last, with URL breaking ties. The default is newest first. Pass `order="asc"` for oldest first. The optional positive limit applies after filtering and sorting.
 - `add_conference(url)` imports an HTTPS Indico event with the current user's saved credentials. Existing events are left alone. Reopen the Library view to see new events. Use the desktop app for web agendas and API key setup.
 - `list_talks(url, annotatedOnly=true)` finds talks with saved annotations. Omit the filter to list all talks.
 - `search_talks()` searches saved metadata across conferences. See the examples below.

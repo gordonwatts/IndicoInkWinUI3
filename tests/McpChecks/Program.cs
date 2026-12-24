@@ -56,6 +56,7 @@ try
     }
     Check((await Call("list_conferences", [])).Contains("Workshop"), "Conference missing");
     Check((await Call("add_conference", new() { ["url"] = url })).Contains("Already"), "Duplicate");
+    await HistoryChecks.Run(client, desktop, conference, ct);
     var mark = new Mark("test", "#ff0000", 20, [new(.4f, .5f), new(.6f, .5f)]);
     desktop.Change(desktop.Open(book), [new(1, null, mark)]);
     desktop.Change(desktop.Open(book with { Deck = Book.Notebook }), [new(2, null, mark)]);

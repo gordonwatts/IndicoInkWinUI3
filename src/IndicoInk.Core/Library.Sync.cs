@@ -63,8 +63,8 @@ public sealed partial class Library
         r => new Book(r.GetString(0), r.GetString(1), r.GetString(2))
     );
 
-    // Also called by the Electron import transaction. Existing journal entries include
-    // erased marks and unbookmarked talks and must never be treated as a fresh baseline.
+    // Existing journal entries include erased marks and unbookmarked talks
+    // and must never be treated as a fresh baseline.
     private void SeedSync()
     {
         if (SyncConnection == null)
@@ -216,11 +216,12 @@ public sealed partial class Library
         """,
         r => Parse<SyncRecord>(r.GetString(0)), entity);
 
-    private SyncRecord Record(SyncKey key, string? value, Guid[]? parents = null, string? branch = null)
+    private SyncRecord Record(SyncKey key, string? value, Guid[]? parents = null, string? branch = null,
+        long? lastAnnotated = null)
     {
         var entity = Json(key);
         var record = new SyncRecord(SyncConnection!.Workspace, Guid.NewGuid(), key,
-            parents ?? Heads(entity).Select(h => h.Id).ToArray(), value, branch);
+            parents ?? Heads(entity).Select(h => h.Id).ToArray(), value, branch, lastAnnotated);
         AppendSync(record, Json(record), true);
         notifySync = true;
         return record;
@@ -349,6 +350,8 @@ public sealed partial class Library
             StoreSlideReference(id, page, Parse<SlideReference>(heads[^1].Value!));
             return;
         }
+        if (heads.Max(h => h.LastAnnotated) is long time)
+            RecordAnnotationTime(key.Event, time);
         var previous = Rows("SELECT id FROM sync_marks WHERE book=$p0 AND entity=$p1",
             r => r.GetString(0), id, entity);
         foreach (var mark in previous)
@@ -391,7 +394,11 @@ public sealed partial class Library
         var mapped = Rows("SELECT entity,heads FROM sync_marks WHERE book=$p0 AND page=$p1 AND id=$p2",
             r => (r.GetString(0), Parse<Guid[]>(r.GetString(1))), id, page, displayId).SingleOrDefault();
         var key = mapped.Item1 == null ? PageKey(id, book, page, "mark", displayId) : Parse<SyncKey>(mapped.Item1);
-        var record = Record(key, mark == null ? null : Json(mark with { Id = key.Mark }), mapped.Item2, displayId);
+        // Carry the meeting's edit time even when seeding an existing library.
+        // Never use the time of pairing, agenda migration or sync delivery.
+        var time = Rows("SELECT last_annotated FROM event_activity WHERE event=$p0 AND last_annotated IS NOT NULL",
+            r => (long?)r.GetInt64(0), book.Event).SingleOrDefault();
+        var record = Record(key, mark == null ? null : Json(mark with { Id = key.Mark }), mapped.Item2, displayId, time);
         MapMark(id, page, displayId, Json(key), [record.Id]);
         if (book.IsNotebook && mark != null && SlideLink(id, page) is { } reference)
         {

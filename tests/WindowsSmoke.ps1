@@ -57,9 +57,14 @@ function Open-TestWindow {
     }
     $script:win=[System.Windows.Automation.AutomationElement]::FromHandle($proc.MainWindowHandle)
 }
-function Find-Control([string]$value,[switch]$ById){
+function Find-Control([string]$value,[switch]$ById,[switch]$Button){
     $property=if($ById){[System.Windows.Automation.AutomationElement]::AutomationIdProperty}else{[System.Windows.Automation.AutomationElement]::NameProperty}
     $condition=[System.Windows.Automation.PropertyCondition]::new($property,$value)
+    if($Button){
+        # A visible tooltip can have the same name and different bounds.
+        $condition=[System.Windows.Automation.AndCondition]::new($condition,
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::ControlTypeProperty,[System.Windows.Automation.ControlType]::Button))
+    }
     for($i=0;$i -lt 65;$i++){
         $el=$win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)
         if($el){return $el}
@@ -71,6 +76,10 @@ function Find-Control([string]$value,[switch]$ById){
 }
 function Invoke-Control([string]$name){
     $el=Find-Control $name
+    if($el.Current.ControlType -eq [System.Windows.Automation.ControlType]::Text){
+        # A talk's label may appear just before its enclosing button.
+        $el=Find-Control $name -Button
+    }
     $matches=$win.FindAll([System.Windows.Automation.TreeScope]::Descendants,
         [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name))
     foreach($match in $matches){
@@ -504,6 +513,16 @@ try {
             [System.Windows.Forms.Cursor]::Position=[Drawing.Point]::new($x,$y)
             $checkHover.Invoke()
         } finally {[System.Windows.Forms.Cursor]::Position=$previousCursor}
+        $eraser=(Find-Control 'Eraser').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        $penTool=(Find-Control 'Pen').GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern)
+        [SmokePointer]::HoverEraser($proc.MainWindowHandle,$x,$y,[Action[bool]]{
+            param($erasing)
+            for($i=0;$i -lt 30;$i++){
+                if(($eraser.Current.ToggleState -eq 'On') -eq $erasing -and ($penTool.Current.ToggleState -eq 'On') -ne $erasing){return}
+                Start-Sleep -Milliseconds 50
+            }
+            throw "Unexpected tool indicator during pen hover (erasing=$erasing)."
+        })
         [SmokePointer]::DigitizerDrag($proc.MainWindowHandle,$x,$y,$true,$checkHover)
         if([Math]::Abs($scroll.Current.VerticalScrollPercent-$pos) -gt .2){throw 'The pen scrolled the slide.'}
         Invoke-Control 'Text'
@@ -713,7 +732,9 @@ try {
     $draft='https://example.org/workshop'
     (Find-Control 'Conference or agenda URL').GetCurrentPattern($addressPattern).SetValue($draft)
     Invoke-Control 'Settings'
-    $null=Find-Control 'Import from Electron'
+    $null=Find-Control 'Open data folder'
+    $obsolete=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Import from Electron')
+    if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$obsolete)){throw 'Settings still offers Electron import.'}
     Invoke-Control 'Library'
     if((Find-Control 'Conference or agenda URL').GetCurrentPattern($addressPattern).Current.Value -ne $draft -or
         !(Find-Control 'Open event').Current.IsEnabled){throw 'Valid address lost across Settings.'}
@@ -775,17 +796,21 @@ try {
             $color=switch($tool){'Text'{'Text note color'} 'Pen'{'Pen color'} default{'Annotation color'}}
             $boxes=@{}
             foreach($name in 'Back to agenda','Slide tools and navigation','Notebook','Export talk notes…','Talk actions','Pen','Text','Eraser','Pan',$color,'Pen thickness'){
-                $box=(Find-Control $name).Current.BoundingRectangle
+                $box=(Find-Control $name -Button).Current.BoundingRectangle
                 $boxes[$name]=$box
                 $anchor=if($width -eq 740 -and $boxes.ContainsKey('Pen')){$boxes['Pen']}else{$boxes['Back to agenda']}
                 if($box.IsEmpty -or [Math]::Abs($box.Top-$anchor.Top) -gt 2 -or [Math]::Abs($box.Bottom-$anchor.Bottom) -gt 2){
-                    throw "Misaligned $name at width $width with $tool selected."
+                    Capture-Review "misaligned-$width"
+                    throw "Misaligned $name at width $width with $tool selected. Bounds $box vs $anchor."
                 }
             }
             foreach($name in 'Back to agenda','Talk actions','Text','Eraser','Pan'){
                 if([Math]::Abs($boxes[$name].Width-$boxes['Pen'].Width) -gt 2){throw "Unexpected icon width for $name."}
             }
             if([Math]::Abs($boxes[$color].Width-$boxes['Pen thickness'].Width) -gt 2){throw 'Pen menu widths differ.'}
+            foreach($name in 'Pen','Text','Eraser','Pan',$color,'Pen thickness'){
+                if([Math]::Abs($boxes[$name].Height-$boxes['Notebook'].Height) -gt 2){throw "$name and Notebook differ in height at width $width."}
+            }
         }
     }
     $all=Find-Control 'SlideNumbers' -ById
@@ -818,6 +843,14 @@ try {
         Assert-Visible 'Exit full screen'
         Assert-Visible 'Full screen slide tools'
         Start-Sleep -Milliseconds 450
+        $pen=(Find-Control 'Pen').Current.BoundingRectangle
+        foreach($name in 'Text','Eraser','Pan','Pen color','Pen thickness'){
+            Assert-Visible $name
+            $box=(Find-Control $name).Current.BoundingRectangle
+            if([Math]::Abs($box.Top-$pen.Top) -gt 2 -or [Math]::Abs($box.Bottom-$pen.Bottom) -gt 2){
+                throw "Misaligned $name in full screen."
+            }
+        }
         # UI Automation can find both buttons even when the text and glyph
         # disappear on white paper. Check inside the borders before invoking.
         if($ReviewDirectory){
@@ -1082,5 +1115,14 @@ try {
     $null=Find-Control 'Extraction settings saved.'
     $null=Find-Control 'Save extraction settings'
     Write-Output 'PASS saving keeps the extraction expander open.'
+    Invoke-Control 'MCP startup command'
+    $null=Find-Control 'Transport: stdio · No arguments'
+    $null=Find-Control 'Copy executable path'
+    $base=Split-Path $app
+    $command=if(Test-Path (Join-Path $base 'AppxManifest.xml')){
+        Join-Path $env:LOCALAPPDATA 'Microsoft/WindowsApps/IndicoInk.Mcp.exe'
+    }else{Join-Path $base 'Mcp/IndicoInk.Mcp.exe'}
+    $null=Find-Control $command
+    Write-Output 'PASS Settings shows the direct MCP command and transport without installing a client.'
     Write-Output 'PASS automatic notebook growth on two pages, restart, reference slide and combined export.'
 } finally {if($listener){$listener.Stop()};Close-TestWindow;Write-Output "Test data: $env:INDICOINK_NATIVE_DATA"}

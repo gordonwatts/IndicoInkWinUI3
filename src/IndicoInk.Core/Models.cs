@@ -6,6 +6,9 @@ namespace IndicoInk.Core;
 public sealed record ConferenceSummary(string Url, string Title, string Dates, long Opened,
     int Annotated, int Cached, bool HideLocally);
 
+public sealed record ConferenceActivity(string Url, string Title, string Dates,
+    DateTimeOffset? LastOpened, DateTimeOffset? LastAnnotated, bool HasAnnotations);
+
 public sealed record Conference(
     string Url,
     string Title,

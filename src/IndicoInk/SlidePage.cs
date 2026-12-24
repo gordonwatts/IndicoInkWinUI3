@@ -276,7 +276,7 @@ internal sealed partial class SlidePage
             Commit([new(Number, hit, null)]);
     }
 
-    private static bool IsEraser(PointerPoint p) => p.PointerDeviceType == PointerDeviceType.Pen &&
+    internal static bool IsEraser(PointerPoint p) => p.PointerDeviceType == PointerDeviceType.Pen &&
         (p.Properties.IsEraser || p.Properties.IsInverted || p.Properties.IsBarrelButtonPressed);
 
     // Keep keyboard and automation button semantics. Pointer gestures belong to

@@ -14,7 +14,7 @@ var options = new McpServerOptions
     ServerInfo = new() { Name = "IndicoInk", Version = "1.0" },
     ToolCollection =
     [
-        McpServerTool.Create(tools.ListConferences, new() { Name = "list_conferences" }),
+        McpServerTool.Create(tools.ListConferences, new() { Name = "list_conferences", ReadOnly = true, OpenWorld = false }),
         McpServerTool.Create(tools.ListTalks, new() { Name = "list_talks" }),
         McpServerTool.Create(tools.SearchTalks, new() { Name = "search_talks", ReadOnly = true, OpenWorld = false }),
         McpServerTool.Create(tools.AddConference, new() { Name = "add_conference" }),
@@ -26,11 +26,37 @@ await server.RunAsync();
 
 public sealed partial class LibraryTools(string folder, Network network)
 {
-    [Description("List saved conferences and their URLs in the local IndicoInk library.")]
-    public string ListConferences()
+    [Description("List saved conferences in library order by default (includes adds and refreshes). " +
+        "lastOpened is the last local agenda open. lastAnnotated is the latest saved ink or text edit, " +
+        "including synced edits. Both are ISO 8601 UTC timestamps or null when unknown.")]
+    public string ListConferences(
+        [Description("Only meetings with saved ink or text notes.")] bool annotatedOnly = false,
+        [Description("Sort by lastOpened or lastAnnotated. Unknown times come last. Omit for library order.")]
+        string? sortBy = null,
+        [Description("desc (newest first, default) or asc (oldest first).")] string order = "desc",
+        [Description("Maximum number of meetings after filtering and sorting. Omit for all.")] int? limit = null)
     {
+        if (sortBy is not (null or "lastOpened" or "lastAnnotated"))
+            throw new McpException("Use lastOpened or lastAnnotated for sortBy.");
+        if (order is not ("desc" or "asc") || limit is <= 0)
+            throw new McpException("Use desc or asc for order and a positive limit.");
         using var db = new Library(folder);
-        return JsonSerializer.Serialize(db.Events().Select(e => new { e.Url, e.Title, e.Dates }));
+        var meetings = db.ConferenceHistory().Where(e => !annotatedOnly || e.HasAnnotations);
+        if (sortBy != null)
+        {
+            DateTimeOffset? Time(ConferenceActivity e) => sortBy == "lastOpened" ? e.LastOpened : e.LastAnnotated;
+            var knownFirst = meetings.OrderBy(e => Time(e) == null);
+            meetings = (order == "desc" ? knownFirst.ThenByDescending(Time) : knownFirst.ThenBy(Time))
+                .ThenBy(e => e.Url, StringComparer.Ordinal);
+        }
+        else if (order == "asc")
+            meetings = meetings.Reverse();
+        if (limit.HasValue)
+            meetings = meetings.Take(limit.Value);
+        return JsonSerializer.Serialize(meetings.Select(e => new
+        {
+            e.Url, e.Title, e.Dates, lastOpened = e.LastOpened, lastAnnotated = e.LastAnnotated
+        }));
     }
 
     [Description("List talk IDs, titles and annotated page counts for a saved conference URL.")]
