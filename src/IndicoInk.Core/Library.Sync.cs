@@ -63,8 +63,8 @@ public sealed partial class Library
         r => new Book(r.GetString(0), r.GetString(1), r.GetString(2))
     );
 
-    // Also called by the Electron import transaction. Existing journal entries include
-    // erased marks and unbookmarked talks and must never be treated as a fresh baseline.
+    // Existing journal entries include erased marks and unbookmarked talks
+    // and must never be treated as a fresh baseline.
     private void SeedSync()
     {
         if (SyncConnection == null)
