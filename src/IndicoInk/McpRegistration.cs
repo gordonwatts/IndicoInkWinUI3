@@ -8,6 +8,15 @@ internal enum McpRegistration { Missing, Installed, Conflict, Unknown }
 
 internal static class McpConfig
 {
+    internal static string[] Arguments(string client, string? server) => (client, server) switch
+    {
+        ("codex", null) => ["mcp", "remove", "indicoink"],
+        ("claude", null) => ["mcp", "remove", "--scope", "user", "indicoink"],
+        ("codex", _) => ["mcp", "add", "indicoink", "--", server],
+        ("claude", _) => ["mcp", "add", "--scope", "user", "--transport", "stdio", "indicoink", "--", server],
+        _ => throw new ArgumentOutOfRangeException(nameof(client)),
+    };
+
     // Only inspect the user scope we register in. In particular, 'claude mcp list'
     // can start other servers for health checks when someone opens Settings.
     internal static string UserFile(string client)

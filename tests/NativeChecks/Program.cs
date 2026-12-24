@@ -95,6 +95,14 @@ internal static class Program
 
     private static void CheckMcpSettings(string temp)
     {
+        const string server = @"C:\Moved folder\IndicoInk.Mcp.exe";
+        if (!McpConfig.Arguments("codex", null).SequenceEqual(["mcp", "remove", "indicoink"]) ||
+            !McpConfig.Arguments("claude", null).SequenceEqual(["mcp", "remove", "--scope", "user", "indicoink"]) ||
+            !McpConfig.Arguments("codex", server).SequenceEqual(["mcp", "add", "indicoink", "--", server]) ||
+            !McpConfig.Arguments("claude", server).SequenceEqual(
+                ["mcp", "add", "--scope", "user", "--transport", "stdio", "indicoink", "--", server]))
+            throw new InvalidDataException("Incorrect MCP user registration command.");
+
         void Check(string client, string? contents, McpRegistration expected)
         {
             var file = Path.Combine(temp, client + ".fixture");
