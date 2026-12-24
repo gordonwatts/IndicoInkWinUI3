@@ -9,10 +9,53 @@ public sealed partial class MainWindow
         Label("MCP server", 20),
         Label("Allow a local agent to list conferences, add events using your saved credentials and export notes and slides. The agent can use the server while IndicoInk is closed."),
         Label("Install the client’s command-line tool first. Registration applies to your Windows account."),
-        Tools(Btn("Install MCP server for Codex", () => Run(ct => RegisterMcp("codex", ct))),
-              Btn("Install MCP server for Claude Code", () => Run(ct => RegisterMcp("claude", ct))))), 12);
+        Tools(McpClientSettings("codex", "Codex"), McpClientSettings("claude", "Claude Code"))), 12);
 
-    private async Task RegisterMcp(string client, CancellationToken ct)
+    private FrameworkElement McpClientSettings(string client, string name)
+    {
+        var title = $"Install MCP server for {name}";
+        var button = new Microsoft.UI.Xaml.Controls.Button { Content = title, IsEnabled = false };
+        var status = Caption("Checking configuration…");
+        var panel = Column(button, status);
+        panel.Spacing = 4;
+        void ShowState(McpRegistration state)
+        {
+            button.IsEnabled = state == McpRegistration.Missing;
+            button.Content = state == McpRegistration.Installed ? $"{name} · Installed" : title;
+            status.Text = state switch
+            {
+                McpRegistration.Installed => "Registered for this Windows account.",
+                McpRegistration.Conflict => "Another server uses the name indicoink.",
+                McpRegistration.Unknown => $"Couldn’t read the {name} configuration.",
+                _ => "Not installed",
+            };
+        }
+        panel.Loaded += async (_, _) =>
+        {
+            button.IsEnabled = false;
+            ShowState(await Task.Run(() => McpConfig.Read(client, McpConfig.UserFile(client))));
+        };
+        button.Click += (_, _) => Run(async ct =>
+        {
+            bool installed;
+            try
+            {
+                installed = await RegisterMcp(client, name, ct);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch
+            {
+                status.Text = $"Couldn’t install for {name}.";
+                throw;
+            }
+            if (!installed) return;
+            ShowState(McpRegistration.Installed);
+            await Dialog("MCP server added", $"IndicoInk was added to {name}. Restart {name} to use it.", "", "OK");
+        });
+        return panel;
+    }
+
+    private async Task<bool> RegisterMcp(string client, string name, CancellationToken ct)
     {
         var server = Path.Combine(AppContext.BaseDirectory, "Mcp", "IndicoInk.Mcp.exe");
         if (!File.Exists(server))
@@ -31,11 +74,10 @@ public sealed partial class MainWindow
             .Select(entry => Path.Combine(entry, client + ".exe"))
             .FirstOrDefault(File.Exists)
             ?? throw new FileNotFoundException($"Install {client}.exe on PATH and restart IndicoInk.");
-        var name = client == "codex" ? "Codex" : "Claude Code";
         if (!await Dialog($"Install MCP server for {name}?",
                 $"Register “indicoink” with {name} for all projects? Only grant access to agents you trust.\n\n{server}",
                 "Install"))
-            return;
+            return false;
         ct.ThrowIfCancellationRequested();
         var start = new ProcessStartInfo(executable)
         {
@@ -61,6 +103,6 @@ public sealed partial class MainWindow
         await Task.WhenAll(error, output);
         if (process.ExitCode != 0)
             throw new IOException($"{name} registration failed. {(await error).Trim()} {(await output).Trim()}");
-        Report($"MCP server registered. Restart {name} to use IndicoInk.");
+        return true;
     }
 }

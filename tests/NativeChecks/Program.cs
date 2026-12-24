@@ -93,8 +93,31 @@ internal static class Program
         Console.WriteLine("PASS corrupt reference recovery, preserved notebook and optional link failures.");
     }
 
+    private static void CheckMcpSettings(string temp)
+    {
+        void Check(string client, string? contents, McpRegistration expected)
+        {
+            var file = Path.Combine(temp, client + ".fixture");
+            if (contents == null) File.Delete(file);
+            else File.WriteAllText(file, contents);
+            if (McpConfig.Read(client, file) != expected)
+                throw new InvalidDataException($"Expected {expected} for {client}.");
+        }
+        Check("codex", "[mcp_servers.\"indicoink\"]\ncommand = 'C:\\A folder\\IndicoInk.Mcp.exe'", McpRegistration.Installed);
+        Check("codex", "# [mcp_servers.indicoink]\n[mcp_servers.other]", McpRegistration.Missing);
+        Check("codex", "mcp_servers.indicoink = {command='other.exe'}", McpRegistration.Conflict);
+        Check("codex", "[mcp_servers", McpRegistration.Unknown);
+        Check("claude", """{"mcpServers":{"indicoink":{"command":"IndicoInk.Mcp.exe"}}}""", McpRegistration.Installed);
+        Check("claude", """{"projects":{"example":{"mcpServers":{"indicoink":{}}}}}""", McpRegistration.Missing);
+        Check("claude", """{"mcpServers":{"indicoink":{"url":"https://example.org"}}}""", McpRegistration.Conflict);
+        Check("claude", "{", McpRegistration.Unknown);
+        foreach (var client in new[] { "codex", "claude" }) Check(client, null, McpRegistration.Missing);
+        Console.WriteLine("PASS independent MCP user registrations, conflicts, invalid configs and removal.");
+    }
+
     private static async Task Run(string temp, string? ppt)
     {
+        CheckMcpSettings(temp);
         await SaveChecks.Run(temp);
         foreach (int count in new[] { 2, 3 })
             await MissingOriginal.Check(Path.Combine(temp, $"missing-{count}"), count);
