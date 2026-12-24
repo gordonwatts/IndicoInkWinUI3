@@ -1,12 +1,42 @@
 using System.Diagnostics;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 
 namespace IndicoInk;
 
 public sealed partial class MainWindow
 {
+    private static string McpCommand()
+    {
+        // The installed app directory changes with each MSIX update.
+        return File.Exists(Path.Combine(AppContext.BaseDirectory, "AppxManifest.xml"))
+            ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                "Microsoft", "WindowsApps", "IndicoInk.Mcp.exe")
+            : Path.Combine(AppContext.BaseDirectory, "Mcp", "IndicoInk.Mcp.exe");
+    }
+
+    private Button McpCommandInfo()
+    {
+        var command = McpCommand();
+        var path = Label(command);
+        path.IsTextSelectionEnabled = true;
+        path.TextWrapping = TextWrapping.Wrap;
+        const string options = "Transport: stdio · No arguments";
+        var details = Column(Label("Server command", 16), path, Caption(options),
+            Btn("Copy executable path", () => Copy(command)));
+        details.MaxWidth = 360;
+        var info = Named(new Button
+        {
+            Content = new FontIcon { Glyph = "\uE946", FontSize = 16 },
+            Style = UiStyle("SubtleButtonStyle"),
+            Flyout = new Flyout { Content = details },
+        }, "MCP startup command");
+        ToolTipService.SetToolTip(info, $"Server command\n{command}\n{options}");
+        return info;
+    }
+
     private FrameworkElement McpSettings() => Surface(Column(
-        Label("MCP server", 20),
+        Row(Label("MCP server", 20), McpCommandInfo()),
         Label("Allow a local agent to list conferences, add events using your saved credentials and export notes and slides. The agent can use the server while IndicoInk is closed."),
         Label("Install the client’s command-line tool first. Registration applies to your Windows account."),
         Tools(McpClientSettings("codex", "Codex"), McpClientSettings("claude", "Claude Code"))), 12);
@@ -57,17 +87,11 @@ public sealed partial class MainWindow
 
     private async Task<bool> RegisterMcp(string client, string name, CancellationToken ct)
     {
-        var server = Path.Combine(AppContext.BaseDirectory, "Mcp", "IndicoInk.Mcp.exe");
-        if (!File.Exists(server))
+        var server = McpCommand();
+        if (!File.Exists(Path.Combine(AppContext.BaseDirectory, "Mcp", "IndicoInk.Mcp.exe")))
             throw new FileNotFoundException("Install the complete IndicoInk package including the Mcp folder.");
-        // The installed app directory changes with each MSIX update.
-        if (File.Exists(Path.Combine(AppContext.BaseDirectory, "AppxManifest.xml")))
-        {
-            server = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Microsoft", "WindowsApps", "IndicoInk.Mcp.exe");
-            if (!File.Exists(server))
-                throw new FileNotFoundException("Enable IndicoInk.Mcp.exe in Windows Settings under App execution aliases.");
-        }
+        if (!File.Exists(server))
+            throw new FileNotFoundException("Enable IndicoInk.Mcp.exe in Windows Settings under App execution aliases.");
         var executable = (Environment.GetEnvironmentVariable("PATH") ?? "").Split(Path.PathSeparator)
             .Select(entry => entry.Trim().Trim('"'))
             .Where(Path.IsPathFullyQualified)

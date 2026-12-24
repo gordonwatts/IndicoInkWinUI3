@@ -105,7 +105,7 @@ The Windows installer and portable ZIP include the self-contained server in `Mcp
 
 The installed app registers the Windows execution alias `IndicoInk.Mcp.exe` so client settings can survive app updates. Enable that alias in Windows Settings if necessary. The portable app registers the absolute executable path. If you move it, remove the old entry and register again. To unregister, run `codex mcp remove indicoink` or `claude mcp remove --scope user indicoink`.
 
-For other stdio clients, configure the packaged executable as the command without arguments.
+For other stdio clients, hover over the ⓘ beside **Settings → MCP server** to see the startup command. Click or tap it and choose **Copy executable path**. Paste that path into your client's command field, choose stdio and leave the arguments empty.
 
 - `list_conferences()` returns saved event URLs. Use the exact returned URL for subsequent calls.
 - `add_conference(url)` imports an HTTPS Indico event with the current user's saved credentials. Existing events are left alone. Reopen the Library view to see new events. Use the desktop app for web agendas and API key setup.

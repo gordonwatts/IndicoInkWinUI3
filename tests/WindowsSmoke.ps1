@@ -1042,5 +1042,14 @@ try {
     $null=Find-Control 'Extraction settings saved.'
     $null=Find-Control 'Save extraction settings'
     Write-Output 'PASS saving keeps the extraction expander open.'
+    Invoke-Control 'MCP startup command'
+    $null=Find-Control 'Transport: stdio · No arguments'
+    $null=Find-Control 'Copy executable path'
+    $base=Split-Path $app
+    $command=if(Test-Path (Join-Path $base 'AppxManifest.xml')){
+        Join-Path $env:LOCALAPPDATA 'Microsoft/WindowsApps/IndicoInk.Mcp.exe'
+    }else{Join-Path $base 'Mcp/IndicoInk.Mcp.exe'}
+    $null=Find-Control $command
+    Write-Output 'PASS Settings shows the direct MCP command and transport without installing a client.'
     Write-Output 'PASS automatic notebook growth on two pages, restart, reference slide and combined export.'
 } finally {if($listener){$listener.Stop()};Close-TestWindow;Write-Output "Test data: $env:INDICOINK_NATIVE_DATA"}
