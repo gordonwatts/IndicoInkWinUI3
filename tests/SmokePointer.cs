@@ -189,6 +189,40 @@ public static class SmokePointer
     [DllImport("user32")]
     private static extern void DestroySyntheticPointerDevice(IntPtr device);
 
+    public static void HoverEraser(IntPtr window, int x, int y, Action<bool> checkEraser)
+    {
+        const uint pen = 3, inRange = 2, update = 0x20000, barrel = 1;
+        IntPtr device = CreateSyntheticPointerDevice(pen, 1, 3);
+        if (device == IntPtr.Zero) throw new System.ComponentModel.Win32Exception();
+        try
+        {
+            SetWindowPos(window, new IntPtr(-1), 0, 0, 0, 0, 0x53);
+            Thread.Sleep(200);
+            var point = new Point { X = x, Y = y };
+            if (GetAncestor(WindowFromPoint(point), 2) != window)
+                throw new InvalidOperationException("Another window covers the hover test point.");
+            // Windows synthetic pen input strips the inversion flags on this device.
+            // The barrel button exercises the same temporary eraser path in hover.
+            foreach (var flags in new[] { 0u, barrel, 0u, barrel })
+            {
+                var packet = new DevicePacket {
+                    type = pen, info = new PointerInfo { type = pen, id = 1, pixel = point,
+                        flags = update | inRange }, flags = flags, mask = 1
+                };
+                if (!InjectSyntheticPointerInput(device, ref packet, 1))
+                    throw new System.ComponentModel.Win32Exception();
+                checkEraser(flags != 0);
+                point.X += 4;
+            }
+        }
+        finally
+        {
+            DestroySyntheticPointerDevice(device);
+            SetWindowPos(window, new IntPtr(-2), 0, 0, 0, 0, 0x13);
+        }
+        checkEraser(false);
+    }
+
     public static void DigitizerDrag(IntPtr window, int x, int y, bool pen, Action whileHovering = null)
     {
         uint type = pen ? 3u : 2u; // PT_PEN or PT_TOUCH
