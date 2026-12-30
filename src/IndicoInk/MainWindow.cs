@@ -695,38 +695,39 @@ public sealed partial class MainWindow : Window
         return Sections(intro, cards);
     }
 
+    private void ForgetConference(string url)
+    {
+        foreach (var key in agendaOffsets.Keys.Where(k => k.Event == url).ToList())
+            agendaOffsets.Remove(key);
+        if (conference?.Url == url)
+        {
+            conference = null;
+            talk = null;
+        }
+    }
+
     private FrameworkElement BuildLibraryCard(ConferenceSummary item)
     {
         var annotated = item.Annotated;
         var cached = item.Cached;
         var heading = Label(item.Title, 17);
-        var actions = More("Actions for " + item.Title,
+        void Remove(bool everywhere) => Run(async ct =>
+        {
+            if (!await ConferenceRemoval.Request(Db, item, everywhere,
+                    (title, message, accept) => Dialog(title, message, accept), ct))
+                return;
+            ForgetConference(item.Url);
+            Show("Library");
+        });
+        var commands = new List<MenuFlyoutItemBase>
+        {
             Command("Open event in browser", () => Run(_ => Launch(item.Url))),
             Command("Copy URL", () => Copy(item.Url)),
-            Command(item.HideLocally ? "Hide on this device" : "Delete event", () =>
-                    Run(async ct =>
-                    {
-                        if (
-                            !await Dialog(
-                                (item.HideLocally ? "Hide " : "Delete ") + item.Title + "?",
-                                item.HideLocally
-                                    ? "The conference can be shown again by opening its URL."
-                                    : "This removes its local notes, bookmarks and cached slides.",
-                                item.HideLocally ? "Hide" : "Delete"
-                            )
-                        )
-                            return;
-                        Db.Delete(item.Url);
-                        foreach (var key in agendaOffsets.Keys.Where(k => k.Event == item.Url).ToList())
-                            agendaOffsets.Remove(key);
-                        if (conference?.Url == item.Url)
-                        {
-                            conference = null;
-                            talk = null;
-                        }
-                        Show("Library");
-                    })
-            ));
+            Command(item.HideLocally ? "Hide on this device" : "Delete event", () => Remove(false)),
+        };
+        if (item.HideLocally)
+            commands.Add(Command("Delete on all devices…", () => Remove(true)));
+        var actions = More("Actions for " + item.Title, [.. commands]);
         var stamp = DateTimeOffset.FromUnixTimeMilliseconds(item.Opened).ToLocalTime().ToString("g");
         var panel = Column(heading,
             Caption(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, "Opened " + stamp }

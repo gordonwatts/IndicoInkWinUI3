@@ -13,7 +13,8 @@ internal sealed record SyncBatch(Guid Id, SyncRecord[] Records);
 
 internal sealed record SyncRecord(
     Guid Workspace, Guid Id, SyncKey Key, Guid[] Parents, string? Value, string? Branch = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LastAnnotated = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LastAnnotated = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Generation = 0)
 {
     internal const int MaxBytes = 8 * 1024 * 1024;
 
@@ -22,13 +23,20 @@ internal sealed record SyncRecord(
 
     internal void Validate(Guid workspace, Guid file)
     {
-        if (Id != file || Id == Guid.Empty || Workspace != workspace || Key == null
+        if (Id != file || Id == Guid.Empty || Workspace != workspace || Key == null || Generation < 0
             || Parents == null || Parents.Length > 1024 || Parents.Distinct().Count() != Parents.Length
             || Parents.Contains(Id) || Parents.Contains(Guid.Empty) || !Address(Key.Event))
             throw new InvalidDataException("Invalid sync record identity.");
         if (LastAnnotated is long time && (Key.Kind != "mark" || time < 0
             || time > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()))
             throw new InvalidDataException("Invalid annotation timestamp.");
+        if (Key.Kind == "delete")
+        {
+            if (Key != new SyncKey("delete", Key.Event) || Generation == 0
+                || Value != null || Branch != null || Parents.Length != 0)
+                throw new InvalidDataException("Invalid conference deletion.");
+            return;
+        }
         if (Key.Kind is "conference" or "bookmark")
         {
             if (Key != (Key.Kind == "conference" ? new("conference", Key.Event)
