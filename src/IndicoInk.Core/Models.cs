@@ -148,12 +148,31 @@ public record ViewState(
 
 public record NotePage(int Page, List<Mark> Marks);
 
+public readonly record struct PenSettings(int ColorIndex, float Thickness);
+
 public record Preferences
 {
     public string[] Colors { get; init; } =
     ["#111111", "#d13438", "#ca5010", "#107c10", "#0078d4", "#ffffff"];
     public int ColorIndex { get; init; }
     public float Thickness { get; init; } = 2;
+    public PenSettings? NotebookPen { get; init; }
+    public bool ReferencePenHintShown { get; init; }
+
+    // The old shared values remain the slide pen. Snapshot them on the first
+    // change to either pen so an upgrade preserves both initial selections.
+    public PenSettings PenFor(Book book) =>
+        book.IsNotebook && NotebookPen is { } pen ? pen : new(ColorIndex, Thickness);
+
+    public Preferences WithPen(Book book, PenSettings pen) => book.IsNotebook
+        ? this with { NotebookPen = pen }
+        : this with
+        {
+            NotebookPen = NotebookPen ?? new PenSettings(ColorIndex, Thickness),
+            ColorIndex = pen.ColorIndex,
+            Thickness = pen.Thickness,
+        };
+
     public bool AnnotatedOnly { get; init; }
     public bool NotebookListAnnotatedOnly { get; init; }
     public string Endpoint { get; init; } = "https://api.openai.com/v1";

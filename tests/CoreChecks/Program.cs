@@ -149,6 +149,7 @@ void Check(bool value, string message)
         throw new Exception(message);
     Console.WriteLine("PASS " + message);
 }
+PenPreferenceChecks.Run(Check);
 const string dataVariable = "INDICOINK_NATIVE_DATA";
 var previousFolder = Environment.GetEnvironmentVariable(dataVariable);
 try
