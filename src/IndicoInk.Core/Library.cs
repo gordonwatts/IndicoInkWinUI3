@@ -44,6 +44,7 @@ public sealed partial class Library : IDisposable
             CREATE INDEX IF NOT EXISTS edits_by_book ON edits(book,undone,seq);
             CREATE TABLE IF NOT EXISTS refs(book INTEGER REFERENCES books ON DELETE CASCADE, page INTEGER, slide INTEGER, PRIMARY KEY(book,page));
             CREATE TABLE IF NOT EXISTS cache_versions(event TEXT,talk TEXT,deck TEXT,hash TEXT,PRIMARY KEY(event,talk,deck),FOREIGN KEY(event,talk) REFERENCES talks ON DELETE CASCADE);
+            CREATE TABLE IF NOT EXISTS agenda_changes(event TEXT PRIMARY KEY REFERENCES events ON DELETE CASCADE, summary TEXT NOT NULL);
             CREATE TABLE IF NOT EXISTS agenda_updates(event TEXT PRIMARY KEY REFERENCES events ON DELETE CASCADE, fetched INTEGER NOT NULL, final INTEGER NOT NULL);
             CREATE TABLE IF NOT EXISTS settings(id TEXT PRIMARY KEY, data TEXT);
             """

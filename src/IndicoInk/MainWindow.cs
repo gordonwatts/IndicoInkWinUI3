@@ -866,12 +866,14 @@ public sealed partial class MainWindow : Window
                     }
                 }
             }
+            var removed = new List<string>();
             next = await OnSyncDatabase(db =>
                 refresh && saved != null && db.Get(saved.Url) == null
-                    ? null : db.SaveFetched(next!, refresh, DateTimeOffset.UtcNow), ct);
+                    ? null : db.SaveFetched(next!, refresh, DateTimeOffset.UtcNow, removed), ct);
             if (next == null)
                 return;
             ScheduleFolderSync();
+            await ShowAgendaRemovals(next, removed);
             if (refresh && (conference?.Url != next.Url || section != "Agenda" || viewer != null))
             {
                 if (conference?.Url == next.Url)

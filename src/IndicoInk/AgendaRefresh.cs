@@ -17,14 +17,16 @@ public sealed partial class MainWindow
             var update = Db.LastAgendaUpdate(saved.Url);
             var incoming = await Task.Run(() => update.OnOpen(saved, Net, cts.Token), cts.Token);
             if (incoming == null || cts.IsCancellationRequested) return;
+            var removed = new List<string>();
             var next = await OnSyncDatabase(db =>
-                db.ApplyOpeningRefresh(saved, incoming, DateTimeOffset.UtcNow), cts.Token);
+                db.ApplyOpeningRefresh(saved, incoming, DateTimeOffset.UtcNow, removed), cts.Token);
             if (next == null || cts.IsCancellationRequested) return;
             ScheduleFolderSync();
             if (conference?.Url != saved.Url) return;
             conference = next;
             if (section == "Agenda" && viewer == null && running == null)
                 body.Content = AgendaPage("Agenda");
+            await ShowAgendaRemovals(next, removed);
         }
         catch (Exception e)
         {
