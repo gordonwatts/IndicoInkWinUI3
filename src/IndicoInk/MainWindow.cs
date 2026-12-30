@@ -807,7 +807,7 @@ public sealed partial class MainWindow : Window
             ?? throw new InvalidDataException("Enter an HTTPS conference URL.");
         var eventUrl = Links.Event(url.AbsoluteUri);
         var saved = await OnSyncDatabase(db =>
-            db.Get(eventUrl?.AbsoluteUri ?? url.AbsoluteUri) ?? db.Get(url.AbsoluteUri), ct);
+            AgendaSource.Saved(db, url, eventUrl), ct);
         var next = saved;
         if (saved == null || refresh)
         {
