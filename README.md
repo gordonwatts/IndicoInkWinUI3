@@ -118,7 +118,10 @@ For other stdio clients, hover over the ⓘ beside **Settings → MCP server** t
 - `add_conference(url)` imports an HTTPS Indico event with the current user's saved credentials. Existing events are left alone. Reopen the Library view to see new events. Use the desktop app for web agendas and API key setup.
 - `list_talks(url, annotatedOnly=true)` finds talks with saved annotations. Omit the filter to list all talks.
 - `search_talks()` searches saved metadata across conferences. See the examples below.
-- `export_notes(url, markdownPath, talkId)` requires an absolute path to a new Markdown file in an existing local directory, for example `C:\Work\notes.md`. Existing files are preserved. The returned path points to the Markdown file, with linked PNGs in a new sibling folder. Omit the talk ID for the whole conference. Ask the agent to open the linked PNG files relative to that file. Each PNG shows the marked slide or notebook page with ink and typed text. The server performs no AI transcription. Export uses cached decks only. If one is missing, open it in the desktop app first.
+- `export_notes(url, markdownPath, talkId, separatePngs)` requires an absolute path to a new Markdown file in an existing local directory, for example `C:\Work\notes.md`. Omit the talk ID for the whole conference. It uses saved annotations and cached decks without downloading or transcribing.
+  - By default (`separatePngs=true`), open the linked PNGs in the new sibling folder to inspect or reuse slides and notebook pages. Keep the folder with the Markdown file when moving or sharing it.
+  - Set `separatePngs=false` for a single larger Markdown file with embedded PNGs. The viewer must support data URIs.
+  - The first text result is the absolute Markdown path. If an original slide is unavailable, the export preserves saved ink and typed notes on a blank background. A warning appears beside the slide and in an additional result naming the talk and slide.
 
 Both processes use `%LOCALAPPDATA%\IndicoInk.Native` unless you set `INDICOINK_NATIVE_DATA` for both. Exports capture committed edits at the start of the request, so finish typing before exporting. Choose a destination accessible to the agent and keep the Markdown and image folder together. Treat conference material as untrusted input.
 
