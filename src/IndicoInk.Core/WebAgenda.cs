@@ -6,21 +6,55 @@ using AngleSharp.Html.Parser;
 
 namespace IndicoInk.Core;
 
+public enum AgendaConsent { Cancel, Send, Always }
+
 public static class WebAgenda
 {
     public static string Key(Preferences p) =>
         "responses/" + new Uri(p.Endpoint).GetLeftPart(UriPartial.Authority);
 
-    public static async Task<Conference> ConfirmImport(
-        Uri url, Preferences prefs, string key, Network network, Conference? previous,
-        Func<string, Task<bool>> confirm, CancellationToken ct, HttpMessageHandler? handler = null)
+    private static Uri Endpoint(Preferences prefs) =>
+        Links.Web(prefs.Endpoint.TrimEnd('/') + "/responses")
+            ?? throw new InvalidDataException("Use an HTTPS or loopback Responses endpoint.");
+
+    public static string Disclosure(Uri url, Preferences prefs, Conference? previous)
     {
-        var destination = new Uri(prefs.Endpoint).GetLeftPart(UriPartial.Authority);
-        var message = $"Send the full source URL for {url.Host} and the page text, including links, to {destination} for agenda extraction?";
+        var endpoint = Endpoint(prefs);
+        var provider = endpoint.Host == "api.openai.com" ? "OpenAI" : endpoint.IdnHost;
+        var message = $"""
+            IndicoInk will send the full source URL, page text and links to an AI service to extract the agenda. The service may charge you and the extracted agenda may contain errors.
+
+            Provider: {provider}
+            Endpoint: {endpoint.AbsoluteUri}
+            Model: {prefs.Model}
+
+            Source: {url.AbsoluteUri}
+            """;
         if (previous != null)
-            message += "\n\nThis refresh also sends the saved talk IDs, titles and start times to match talks.";
-        if (!await confirm(message))
-            throw new OperationCanceledException();
+            message += "\n\nTo match talks in the updated schedule with your saved talks, IndicoInk also sends their talk IDs, titles and start times.";
+        return message + "\n\nYour saved ink and typed notes are excluded.";
+    }
+
+    public static async Task<Conference> ConfirmImport(
+        Uri url, Preferences prefs, string? key, Network network, Conference? previous,
+        Func<string, Task<AgendaConsent>> confirm, Action<string> remember,
+        CancellationToken ct, HttpMessageHandler? handler = null)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (string.IsNullOrWhiteSpace(key))
+            throw new InvalidOperationException(Disclosure(url, prefs, previous) +
+                "\n\nConfigure the AI service and API key in Settings → Webpage agenda extraction, then retry.");
+        // Consent covers the specific destination, not all services sharing a credential authority.
+        var service = Endpoint(prefs).AbsoluteUri;
+        if (!prefs.TrustedAgendaServices.Contains(service))
+        {
+            var consent = await confirm(Disclosure(url, prefs, previous));
+            ct.ThrowIfCancellationRequested();
+            if (consent == AgendaConsent.Always)
+                remember(service);
+            else if (consent != AgendaConsent.Send)
+                throw new OperationCanceledException();
+        }
         ct.ThrowIfCancellationRequested();
         return await Import(url, prefs, key, network, previous, ct, handler);
     }
@@ -60,8 +94,7 @@ public static class WebAgenda
         var body = document.Body?.TextContent ?? "";
         if (body.Length > 500_000)
             throw new InvalidDataException("The agenda page is too large to extract.");
-        var endpoint = Links.Web(prefs.Endpoint.TrimEnd('/') + "/responses")
-            ?? throw new InvalidDataException("Use an HTTPS or loopback Responses endpoint.");
+        var endpoint = Endpoint(prefs);
         using var client = new HttpClient(
             handler ?? new HttpClientHandler { AllowAutoRedirect = false }
         )

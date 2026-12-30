@@ -159,5 +159,6 @@ public record Preferences
     public string Endpoint { get; init; } = "https://api.openai.com/v1";
     public string Model { get; init; } = "gpt-5.6-sol";
     public string Effort { get; init; } = "medium";
+    public string[] TrustedAgendaServices { get; init; } = [];
     public bool Logging { get; init; }
 }
