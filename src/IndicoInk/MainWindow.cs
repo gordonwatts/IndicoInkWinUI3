@@ -556,10 +556,16 @@ public sealed partial class MainWindow : Window
         return picker.FileName;
     }
 
+    private async Task<bool> CanLeaveReader() =>
+        !closingReader && (viewer is not { } previous || (await previous.FinishReading() && viewer == previous));
+
     private async void Show(string name)
     {
-        if (closingReader) return;
-        if (viewer is { } previous && (!await previous.FinishReading() || viewer != previous)) return;
+        if (await CanLeaveReader()) ShowPage(name);
+    }
+
+    private void ShowPage(string name)
+    {
         if (conference == null && name is not ("Library" or "Settings"))
             name = "Library";
         viewer?.Dispose();
@@ -572,6 +578,7 @@ public sealed partial class MainWindow : Window
         nav.Visibility = Visibility.Visible;
         nav.IsPaneVisible = true;
         nav.PaneDisplayMode = name == "Agenda" ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Auto;
+        if (name != "Agenda") slideOrigins.Clear();
         section = name;
         retryAction = null;
         retry.Visibility = Visibility.Collapsed;
@@ -801,7 +808,7 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task LoadAddress(string value, bool refresh, CancellationToken ct)
+    private async Task LoadAddress(string value, bool refresh, CancellationToken ct, SlideOrigin? origin = null)
     {
         var url = Links.Web(value.Trim())
             ?? throw new InvalidDataException("Enter an HTTPS conference URL.");
@@ -868,8 +875,15 @@ public sealed partial class MainWindow : Window
                 return;
             }
         }
+        // Leave both the conference and link history untouched if saving fails.
+        if (!await CanLeaveReader()) return;
+        ct.ThrowIfCancellationRequested();
         if (!refresh)
+        {
             Db.Touch(next!.Url);
+            if (origin != null) slideOrigins.Push(origin);
+            else slideOrigins.Clear();
+        }
         bool same = conference?.Url == next!.Url;
         conference = next;
         if (!same)
@@ -880,8 +894,17 @@ public sealed partial class MainWindow : Window
             agendaFilter = "All";
             revealTalk = null;
         }
-        Show("Agenda");
-
+        var target = refresh ? new IndicoDestination() : IndicoDestination.Resolve(next, url);
+        if (target.Talk is { } match)
+        {
+            day = DisplayTime(match, next.Zone).Day;
+            revealTalk = match.Id;
+            agendaFilter = "All";
+        }
+        ShowPage("Agenda");
+        if (target.Notice != null) Report(target.Notice);
+        if (target is { Talk: { } owner, Deck: { } deck })
+            await OpenWorkspace(owner, deck, ct);
     }
 
     private async Task<Conference> Extract(Uri url, Conference? old, CancellationToken ct)
