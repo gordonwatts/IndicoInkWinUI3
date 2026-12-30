@@ -351,9 +351,15 @@ try {
             if(Read-SlideItem $numbers 'Slide 20'){throw 'Hidden build appeared in slide numbers.'}
             Invoke-Control 'Show builds · 2 hidden'
             $null=Find-Control 'Show builds · 0 hidden'
-            $first=Read-SlideItem $numbers 'Slide 1, annotated'
-            $middle=Read-SlideItem $numbers 'Slide 20'
-            if(!$middle -or $middle.Current.BoundingRectangle.Top -le $first.Current.BoundingRectangle.Top){throw 'Slide numbers did not wrap.'}
+            # Toggling builds rebuilds the items. Wait for new containers to be laid out.
+            for($attempt=0;$attempt -lt 50;$attempt++){
+                $first=Read-SlideItem $numbers 'Slide 1, annotated'
+                $middle=Read-SlideItem $numbers 'Slide 20'
+                if($first -and $middle -and !$first.Current.BoundingRectangle.IsEmpty -and
+                    $middle.Current.BoundingRectangle.Top -gt $first.Current.BoundingRectangle.Top){break}
+                Start-Sleep -Milliseconds 100
+            }
+            if($attempt -eq 50){throw 'Slide numbers did not wrap.'}
             Capture-Review 'wrapped-numbers'
             Invoke-Element $middle
             Start-Sleep -Milliseconds 1000
