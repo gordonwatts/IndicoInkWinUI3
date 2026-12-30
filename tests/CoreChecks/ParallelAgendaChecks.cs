@@ -41,6 +41,7 @@ internal static class ParallelAgendaChecks
 
     public static async Task Run(Action<bool, string> check)
     {
+        SplitCopiesChecks.Run(check);
         var initial = await Import(null, false);
         var reversed = await Import(null, true);
         check(initial.Talks.Count == 2 && initial.Talks.Select(t => t.Id).Distinct().Count() == 2
