@@ -851,15 +851,15 @@ public sealed partial class MainWindow
 
     private FrameworkElement SettingsPage()
     {
+        void OpenDataFolder() => Run(async _ =>
+        {
+            if (!await Launcher.LaunchFolderPathAsync(Db.Folder))
+                Report("Could not open the folder. " + Db.Folder);
+        });
         var local = Column(
             Label("Local data", 20),
             Label(Db.Folder),
-            Btn("Open data folder", () =>
-                Run(async _ =>
-                {
-                    await Launcher.LaunchFolderPathAsync(Db.Folder);
-                })
-            )
+            Btn("Open data folder", OpenDataFolder)
         );
         var logging = new ToggleSwitch
         {
@@ -872,6 +872,10 @@ public sealed partial class MainWindow
             SavePrefs();
         };
         local.Children.Add(logging);
+        local.Children.Add(Caption(
+            $"Records error types and timestamps in {DiagnosticLog.FileName} on this device to help diagnose problems. " +
+            "No diagnostic information is automatically sent anywhere."));
+        local.Children.Add(Btn("Open log folder", OpenDataFolder));
         var p = Column(Surface(local, 12), SyncSettings(), McpSettings());
         var palette = Tools();
         for (var i = 0; i < Prefs.Colors.Length; i++)
