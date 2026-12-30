@@ -910,8 +910,16 @@ internal sealed partial class Workspace : IDisposable
     private double PageTop(int number) => PageStart + pages.Take(number - 1)
         .Where(p => p.Frame.Visibility == Visibility.Visible).Sum(p => p.Frame.Height + roll.Spacing);
 
-    private double PageFraction() => (scroll.VerticalOffset / scroll.ZoomFactor - PageTop(current))
-        / Math.Max(1, pages[current - 1].Frame.Height);
+    private double PageFraction()
+    {
+        var fraction = (scroll.VerticalOffset / scroll.ZoomFactor - PageTop(current))
+            / Math.Max(1, pages[current - 1].Frame.Height);
+        // A short final slide cannot reach the top of the viewport. The space
+        // above it belongs to the preceding slide and changes as builds reflow.
+        // Let ScrollViewer clamp the destination again in the new layout.
+        return !Book.IsNotebook && current == pages.Count && current > 1
+            ? Math.Max(0, fraction) : fraction;
+    }
 
     private void OpenReference(int page)
     {
