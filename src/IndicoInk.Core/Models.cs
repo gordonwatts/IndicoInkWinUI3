@@ -129,7 +129,9 @@ public sealed record Mark(
     float Width,
     List<Sample> Points,
     string? Text = null,
-    float TextWidth = .32f
+    float TextWidth = .32f,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    NotebookAnchor? Anchor = null
 )
 {
     public static string NewId() => Guid.NewGuid().ToString("N");
