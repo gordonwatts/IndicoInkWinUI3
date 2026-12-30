@@ -833,6 +833,9 @@ try {
     Invoke-Control 'Show only annotated slides'
     $null=Find-Control 'No annotated slides yet.'
     Invoke-Control 'Show only annotated slides'
+    # Wait for the empty roll to finish reflowing before checking its destination.
+    Start-Sleep -Milliseconds 450
+    $null=Find-Control 'Slide 2 / 3'
     Invoke-Control 'Previous page'
     $null=Find-Control 'Slide 1 / 3'
     $roll=Find-Control 'SlideRoll' -ById
