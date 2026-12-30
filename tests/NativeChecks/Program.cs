@@ -13,6 +13,7 @@ internal static class Program
         try
         {
             CheckSlideFilter();
+            BuildVisibilityChecks.Run(temp);
             string? ppt = null;
             if (args.Contains("--powerpoint"))
             {

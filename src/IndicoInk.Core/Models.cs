@@ -145,7 +145,8 @@ public record ViewState(
     double Offset = 0,
     double Left = 0,
     int Pages = 1,
-    double? PageOffsetFraction = null
+    double? PageOffsetFraction = null,
+    bool ShowBuilds = false
 );
 
 public record NotePage(int Page, List<Mark> Marks);

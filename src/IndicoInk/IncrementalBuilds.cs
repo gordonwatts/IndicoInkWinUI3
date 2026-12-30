@@ -9,11 +9,7 @@ namespace IndicoInk;
 
 internal sealed partial class Workspace
 {
-    private readonly CheckBox allPages = new()
-    {
-        Content = "Show incremental builds",
-        IsChecked = false,
-    };
+    private readonly CheckBox allPages = new() { Visibility = Visibility.Collapsed };
     private readonly HashSet<int> builds = [];
     private bool buildsPending;
     private long lastInput;
@@ -21,8 +17,7 @@ internal sealed partial class Workspace
 
     internal void InkInput() => Interlocked.Exchange(ref lastInput, Environment.TickCount64);
 
-    private bool FilteredBuild(int page) =>
-        allPages.IsChecked != true && builds.Contains(page) && !annotated.Contains(page);
+    private BuildFilter BuildVisibility => new(allPages.IsChecked == true, builds, annotated);
 
     internal void PointerEnded()
     {
@@ -48,12 +43,19 @@ internal sealed partial class Workspace
             selectedSlide = selected;
             fraction = restored && preservePosition ? 0 : null;
         }
+        int hidden = 0;
+        var visibility = BuildVisibility;
         foreach (var p in pages)
         {
-            bool visible = filter.Includes(p.Number) && (p.Number == current || !FilteredBuild(p.Number));
+            bool hiddenBuild = visibility.Hidden(p.Number, current);
+            if (hiddenBuild) hidden++;
+            bool visible = filter.Includes(p.Number) && !hiddenBuild;
             p.Frame.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
             if (!visible) p.Release();
         }
+        // Annotated-only already excludes every unmarked build, independent of this preference.
+        allPages.Visibility = builds.Count > 0 && !filter.Enabled ? Visibility.Visible : Visibility.Collapsed;
+        allPages.Content = $"Show builds · {hidden} hidden";
         emptySlides.Visibility = Empty ? Visibility.Visible : Visibility.Collapsed;
         SyncNavigator(true);
         if (fraction.HasValue)
@@ -115,8 +117,6 @@ internal sealed partial class Workspace
             if (disposed)
                 return;
             builds.UnionWith(known);
-            allPages.Visibility = known.Length > 0 ? Visibility.Visible : Visibility.Collapsed;
-            allPages.Content = $"Show {known.Length} incremental build(s)";
             // Refresh identifies the actual slide after the last scroll event.
             // Do not jump back to the previous page or to the top of a slide.
             if (builds.Count > 0)

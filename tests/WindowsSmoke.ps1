@@ -347,6 +347,10 @@ try {
                 $list.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
                     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name))
             }
+            $null=Find-Control 'Show builds · 2 hidden'
+            if(Read-SlideItem $numbers 'Slide 20'){throw 'Hidden build appeared in slide numbers.'}
+            Invoke-Control 'Show builds · 2 hidden'
+            $null=Find-Control 'Show builds · 0 hidden'
             $first=Read-SlideItem $numbers 'Slide 1, annotated'
             $middle=Read-SlideItem $numbers 'Slide 20'
             if(!$middle -or $middle.Current.BoundingRectangle.Top -le $first.Current.BoundingRectangle.Top){throw 'Slide numbers did not wrap.'}
@@ -360,11 +364,13 @@ try {
             foreach($from in 20,21){
                 $to=41-$from
                 Invoke-Control 'Slide tools and navigation'
-                Invoke-Control "Slide $from / 96"
-                $builds=Find-Control 'Show 2 incremental build(s)'
+                if($from -eq 20){Invoke-Control 'Show builds · 0 hidden'}
+                $builds=Find-Control 'Show builds · 1 hidden'
                 if($builds.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){
                     throw "Selecting slide $from revealed all builds."
                 }
+                if(Read-SlideItem $numbers "Slide $to"){throw "Build $to was not collapsed."}
+                Invoke-Control "Slide $from / 96"
                 $pageNumber=Find-Control 'Page number'
                 $pageNumber.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue($to)
                 $null=Find-Control "Slide $to / 96"

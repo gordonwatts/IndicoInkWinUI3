@@ -9,3 +9,12 @@ internal readonly record struct SlideFilter(bool Enabled, IReadOnlySet<int> Mark
     internal int? Select(int page) => Includes(page) ? page :
         Marked.Count == 0 ? null : Marked.Where(n => n > page).DefaultIfEmpty(Marked.Max()).Min();
 }
+
+internal readonly record struct BuildFilter(
+    bool ShowAll, IReadOnlySet<int> Builds, IReadOnlySet<int> Marked)
+{
+    internal bool Filters(int page) => !ShowAll && Builds.Contains(page) && !Marked.Contains(page);
+
+    // Keep an exact reference visible until the reader leaves it.
+    internal bool Hidden(int page, int current) => page != current && Filters(page);
+}

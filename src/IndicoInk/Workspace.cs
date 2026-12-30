@@ -301,13 +301,6 @@ internal sealed partial class Workspace : IDisposable
             if (Filter.Select(1) is int target) Jump(target);
         });
         var navigation = Column(Tools(first, jump, count));
-        if (!Book.IsNotebook)
-        {
-
-            allPages.Visibility = Visibility.Collapsed;
-            allPages.Click += (_, _) => ApplyBuilds();
-            navigation.Children.Add(allPages);
-        }
         void SetFilter(bool enabled)
         {
             displayedFilter = null;
@@ -382,6 +375,17 @@ internal sealed partial class Workspace : IDisposable
             foreach (var group in new[] { tools, pens, edits, paging, zoom }) bar.Children.Add(group);
         else
             foreach (var group in new[] { edits, paging, zoom }) bar.Children.Add(group);
+        if (!Book.IsNotebook)
+        {
+            allPages.IsChecked = saved.ShowBuilds;
+            ToolTipService.SetToolTip(allPages, "Show incremental slides in this PDF. Annotated and current slides stay visible.");
+            allPages.Click += (_, _) =>
+            {
+                ApplyBuilds();
+                Save();
+            };
+            bar.Children.Insert(bar.Children.IndexOf(paging) + 1, allPages);
+        }
         var showAll = Btn("Show all slides", () => SetFilter(false));
         if (!Book.IsNotebook) navigation.Children.Insert(1, showAll);
         var linkButton = new Button { Content = new SymbolIcon(Symbol.Link) };
@@ -820,7 +824,7 @@ internal sealed partial class Workspace : IDisposable
                         nearest = selected;
                     else selectedSlide = null;
                 }
-                bool leavingBuild = current != nearest && FilteredBuild(current);
+                bool leavingBuild = current != nearest && BuildVisibility.Filters(current);
                 SetCurrent(nearest);
                 if (leavingBuild || buildsPending) ApplyBuilds();
                 updatePageLabel?.Invoke();
@@ -870,7 +874,8 @@ internal sealed partial class Workspace : IDisposable
                 Math.Max(0, scroll.VerticalOffset - PageStart * scroll.ZoomFactor),
                 scroll.HorizontalOffset,
                 pages.Count,
-                scroll.VerticalOffset == 0 ? null : PageFraction()
+                scroll.VerticalOffset == 0 ? null : PageFraction(),
+                ShowBuilds: allPages.IsChecked == true
             );
             Host.Writes.Enqueue(db => db.SaveView(Id, view));
         }
@@ -931,7 +936,7 @@ internal sealed partial class Workspace : IDisposable
         if (page < 1 || page > pages.Count || !Filter.Includes(page)) return;
         // A pending filter pass can hide a jump target during an animated
         // scroll. Reveal it before scrolling and skip intermediate pages.
-        if (FilteredBuild(page) || buildsPending)
+        if (BuildVisibility.Filters(page) || buildsPending)
         {
             if (pages.Any(p => p.HasPointer)) return;
             SetCurrent(page);
@@ -946,7 +951,7 @@ internal sealed partial class Workspace : IDisposable
         if (page < 1 || page > pages.Count || pages[page - 1].Frame.Visibility == Visibility.Collapsed)
             return;
         dismissTools?.Invoke();
-        if (page != current && FilteredBuild(current))
+        if (page != current && BuildVisibility.Filters(current))
         {
             SetCurrent(page);
             ApplyBuilds(preservePosition: false);
@@ -1109,7 +1114,8 @@ internal sealed partial class Workspace : IDisposable
         {
             if (rebuild)
             {
-                listedSlides = Enumerable.Range(1, pages.Count).Where(Filter.Includes).ToArray();
+                listedSlides = pages.Where(p => p.Frame.Visibility == Visibility.Visible)
+                    .Select(p => p.Number).ToArray();
                 slideList.ItemsSource = listedSlides.Select(n => annotated.Contains(n) ? $"{n} ●" : n.ToString()).ToArray();
             }
             slideList.SelectedIndex = Math.Max(-1, Array.BinarySearch(listedSlides, current));
@@ -1149,7 +1155,7 @@ internal sealed partial class Workspace : IDisposable
         bool changed = (hasMarks ?? Host.Db.HasMarks(Id, page)) ? annotated.Add(page) : annotated.Remove(page);
         if (changed)
         {
-            if (Filter.Enabled) ApplyBuilds();
+            if (Filter.Enabled || builds.Contains(page)) ApplyBuilds();
             else
             {
                 Marked();
