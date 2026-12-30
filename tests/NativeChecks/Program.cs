@@ -13,12 +13,12 @@ internal static class Program
         try
         {
             string? ppt = null;
+            SyncIndicatorChecks.Run(temp);
             if (args.Contains("--powerpoint"))
             {
                 ppt = Path.Combine(temp, "fixture.pptx");
                 CreatePresentation(ppt);
             }
-            SyncIndicatorChecks.Run(temp);
             Run(temp, ppt).GetAwaiter().GetResult();
             return 0;
         }
