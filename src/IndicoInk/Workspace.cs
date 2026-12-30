@@ -51,6 +51,7 @@ internal sealed partial class Workspace : IDisposable
     private readonly CheckBox onlyMarked = new() { Content = "List only annotated pages" };
     private readonly TextBlock zoomLabel = Label("100%", 12);
     private Button undo = null!, redo = null!;
+    private readonly Border undoTarget = new() { Background = new SolidColorBrush(Microsoft.UI.Colors.Transparent) };
     private Action<int>? followReference;
     private readonly TextBlock count = Label("");
     private readonly Dictionary<string, ToggleButton> toolButtons = [];
@@ -318,7 +319,8 @@ internal sealed partial class Workspace : IDisposable
         navigate.Flyout = pageMenu;
         undo = IconButton(Symbol.Undo, "Undo", () => History(false));
         redo = IconButton(Symbol.Redo, "Redo", () => History(true));
-        ToolTipService.SetToolTip(undo, "Undo (Ctrl+Z)");
+        // Disabled buttons do not reliably receive pointer events.
+        undoTarget.Child = undo;
         ToolTipService.SetToolTip(redo, "Redo (Ctrl+Y)");
         UpdateHistory();
         var tools = Row();
@@ -338,7 +340,7 @@ internal sealed partial class Workspace : IDisposable
         }
         tools.Spacing = 2;
         var pens = Row(colors, width);
-        var edits = Row(undo, redo);
+        var edits = Row(undoTarget, redo);
         var previous = IconButton(Symbol.Back, IsReference ? "Previous reference slide" : "Previous page", () => Step(-1));
         var next = IconButton(Symbol.Forward, IsReference ? "Next reference slide" : "Next page", () => Step(1));
         var paging = Row(previous, navigate, next);
@@ -1106,6 +1108,7 @@ internal sealed partial class Workspace : IDisposable
         else
         {
             undo.IsEnabled = true;
+            SetUndoHint(false);
             redo.IsEnabled = false;
         }
         if (Book.IsNotebook && annotated.Contains(page) && page == pages.Count)
@@ -1145,7 +1148,17 @@ internal sealed partial class Workspace : IDisposable
     private void UpdateHistory()
     {
         undo.IsEnabled = Host.Db.HasHistory(Id, false);
+        SetUndoHint(!undo.IsEnabled && Host.Db.UndoClearedBySync(Id));
         redo.IsEnabled = Host.Db.HasHistory(Id, true);
+    }
+
+    private void SetUndoHint(bool lost)
+    {
+        var hint = lost
+            ? "Undo history was cleared when sync merged changes to protect edits from other devices."
+            : "Undo (Ctrl+Z)";
+        ToolTipService.SetToolTip(undoTarget, hint);
+        Microsoft.UI.Xaml.Automation.AutomationProperties.SetHelpText(undo, hint);
     }
 
     private Material? Preferred() => Host.DefaultDeck(Talk);
