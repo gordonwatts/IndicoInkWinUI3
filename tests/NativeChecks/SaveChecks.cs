@@ -6,6 +6,7 @@ internal static class SaveChecks
 {
     internal static async Task Run(string root)
     {
+        await ExportChecks.Run(root);
         var directory = Directory.CreateDirectory(Path.Combine(root, "desktop saves")).FullName;
         var path = Path.Combine(directory, "output.md");
         var uri = new Uri("https://indico.example/slide-link.md");
