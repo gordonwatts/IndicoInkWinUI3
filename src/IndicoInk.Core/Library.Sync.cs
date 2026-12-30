@@ -22,6 +22,8 @@ public sealed partial class Library
         );
         CREATE INDEX IF NOT EXISTS sync_marks_entity ON sync_marks(book,entity);
         CREATE TABLE IF NOT EXISTS sync_hidden(event TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS sync_generations(event TEXT PRIMARY KEY, generation INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS sync_retired(id TEXT PRIMARY KEY, cleanup TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS notebook_pages(
             book INTEGER REFERENCES books ON DELETE CASCADE, page INTEGER, id TEXT, position INTEGER,
             PRIMARY KEY(book,page), UNIQUE(book,id)
@@ -156,7 +158,7 @@ public sealed partial class Library
             ready.Add((record, size));
         }
         var batches = new List<(SyncBatch Batch, string Body, bool Catalog)>();
-        foreach (var group in ready.GroupBy(r => r.Record.Key.Kind == "conference"))
+        foreach (var group in ready.GroupBy(r => r.Record.Key.Kind is "conference" or "delete"))
         {
             var pending = new List<SyncRecord>();
             int bytes = envelope;
@@ -221,7 +223,7 @@ public sealed partial class Library
     {
         var entity = Json(key);
         var record = new SyncRecord(SyncConnection!.Workspace, Guid.NewGuid(), key,
-            parents ?? Heads(entity).Select(h => h.Id).ToArray(), value, branch, lastAnnotated);
+            parents ?? Heads(entity).Select(h => h.Id).ToArray(), value, branch, lastAnnotated, Generation(key.Event));
         AppendSync(record, Json(record), true);
         notifySync = true;
         return record;
@@ -231,6 +233,8 @@ public sealed partial class Library
     {
         string entity = Json(record.Key), id = record.Id.ToString("D");
         Exec("INSERT INTO sync_log(id,body,pending) VALUES($p0,$p1,$p2)", id, body, pending ? 1 : 0);
+        if (record.Key.Kind == "delete")
+            return;
         foreach (var parent in record.Parents)
         {
             string obsolete = parent.ToString("D");
@@ -264,29 +268,72 @@ public sealed partial class Library
                 record.Validate(connection.Workspace, record.Id);
             return (Batch: batch, item.Body);
         }).ToList();
+        if (batches.GroupBy(b => b.Batch.Id).Any(g => g.Select(b => b.Body).Distinct().Skip(1).Any()))
+            throw new InvalidDataException("Conflicting copies of a sync file.");
         var changed = 0;
         Atomic(() =>
         {
+            // Check immutable identities before a newer generation can purge
+            // the previous journal or touch the on-disk PDF cache.
+            var savedFiles = new HashSet<Guid>();
+            var savedRecords = new Dictionary<Guid, string>();
             foreach (var (batch, body) in batches)
             {
-                var batchId = batch.Id.ToString("D");
-                var saved = Rows("SELECT body FROM sync_batches WHERE id=$p0", r => r.GetString(0), batchId)
-                    .FirstOrDefault();
-                if (saved != null && saved != body)
-                    throw new InvalidDataException("A published sync file was modified.");
+                var saved = Rows("SELECT body FROM sync_batches WHERE id=$p0", r => r.GetString(0),
+                    batch.Id.ToString("D")).SingleOrDefault();
                 if (saved != null)
+                {
+                    if (saved != body)
+                        throw new InvalidDataException("A published sync file was modified.");
+                    savedFiles.Add(batch.Id);
                     continue;
+                }
                 foreach (var record in batch.Records)
                 {
-                    var encoded = Json(record);
                     var existing = Rows("SELECT body FROM sync_log WHERE id=$p0", r => r.GetString(0),
-                        record.Id.ToString("D")).FirstOrDefault();
-                    if (existing == null)
+                        record.Id.ToString("D")).SingleOrDefault();
+                    if (existing != null)
+                    {
+                        if (existing != Json(record))
+                            throw new InvalidDataException("A published sync record was modified.");
+                        savedRecords[record.Id] = existing;
+                    }
+                }
+            }
+            // A reopened event can arrive before its deletion file. Each record
+            // carries the generation so delivery order cannot revive older work.
+            foreach (var group in batches.SelectMany(b => b.Batch.Records).GroupBy(r => r.Key.Event))
+            {
+                var generation = group.Max(r => r.Generation);
+                if (generation > Generation(group.Key))
+                {
+                    AdvanceGeneration(group.Key, generation);
+                    changed++;
+                }
+            }
+            foreach (var (batch, body) in batches)
+            {
+                if (!savedFiles.Add(batch.Id))
+                    continue;
+                var batchId = batch.Id.ToString("D");
+                var stale = new List<Guid>();
+                foreach (var record in batch.Records)
+                {
+                    if (record.Key.Kind != "delete" && record.Generation < Generation(record.Key.Event))
+                    {
+                        stale.Add(record.Id);
+                        continue;
+                    }
+                    var encoded = Json(record);
+                    if (savedRecords.TryAdd(record.Id, encoded))
                         AppendSync(record, encoded, false);
-                    else if (existing != encoded)
+                    else if (savedRecords[record.Id] != encoded)
                         throw new InvalidDataException("A published sync record was modified.");
                 }
-                Exec("INSERT INTO sync_batches VALUES($p0,$p1,0,0)", batchId, body);
+                if (stale.Count != 0)
+                    RetireBatch(batch.Id, body, [.. stale]);
+                else
+                    Exec("INSERT INTO sync_batches VALUES($p0,$p1,0,0)", batchId, body);
             }
             var keys = Rows(
                 """

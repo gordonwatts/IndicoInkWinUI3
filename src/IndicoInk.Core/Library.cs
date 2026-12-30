@@ -313,7 +313,12 @@ public sealed partial class Library : IDisposable
             Exec("INSERT OR IGNORE INTO sync_hidden VALUES($p0)", url);
             return;
         }
-        Exec("DELETE FROM events WHERE url=$p0", url);
+        RemoveLocalConference(url);
+    }
+
+    private void RemoveLocalConference(string url)
+    {
+        Exec("DELETE FROM events WHERE url=$p0; DELETE FROM sync_hidden WHERE event=$p0", url);
         var dir = Path.Combine(Folder, "decks", Links.Hash(url));
         if (Directory.Exists(dir))
             Directory.Delete(dir, true);

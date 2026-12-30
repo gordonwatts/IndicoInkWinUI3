@@ -4,10 +4,11 @@ using System.Text.Json;
 namespace IndicoInk.Core;
 
 public sealed record SyncFile(Guid Id, bool Conference, string? Body = null);
+public sealed record RetiredBatch(Guid Id, string Digest, Guid[] Obsolete);
 public enum PairingMode { Automatic, Preview, Create }
 public sealed record FolderRequest(string Folder, Guid? Workspace,
     SyncFile[]? Publish = null, SyncFile[]? Read = null, bool List = false,
-    PairingMode Pairing = PairingMode.Automatic);
+    PairingMode Pairing = PairingMode.Automatic, RetiredBatch[]? Retire = null);
 public sealed record FolderResult(Guid Workspace, Guid[] Published, SyncFile[] Files, string? Error);
 
 public static class FolderSync
@@ -98,6 +99,32 @@ public static class FolderSync
             throw new IOException("The folder has different content under an existing sync filename.");
     }
 
+    // Shared files are immutable. Publish survivors under a deterministic new
+    // filename before removing the original, even if two peers clean up at once.
+    private static void Retire(string folder, bool conference, RetiredBatch retired)
+    {
+        var path = PathFor(folder, new(retired.Id, conference));
+        if (!File.Exists(path))
+            return;
+        var body = ReadFile(path, TransferLimit);
+        if (Links.Hash(body) != retired.Digest)
+            throw new InvalidDataException("A shared change was modified. History cleanup stopped.");
+        var batch = JsonSerializer.Deserialize<SyncBatch>(body);
+        if (batch == null || batch.Id != retired.Id)
+            throw new InvalidDataException("Unexpected sync file during cleanup.");
+        var remaining = batch.Records.Where(r => !retired.Obsolete.Contains(r.Id)).ToArray();
+        if (remaining.Length > 0)
+        {
+            var replacement = batch with { Records = remaining };
+            var id = new Guid(Links.Hash(JsonSerializer.Serialize(replacement))[..32]);
+            var encoded = JsonSerializer.Serialize(replacement with { Id = id });
+            if (Utf8.GetByteCount(encoded) > TransferLimit)
+                throw new InvalidDataException("Cannot safely repack a shared change.");
+            Publish(PathFor(folder, new(id, conference)), encoded);
+        }
+        File.Delete(path);
+    }
+
     public static FolderResult Exchange(FolderRequest request)
     {
         var sent = new List<Guid>();
@@ -137,6 +164,8 @@ public static class FolderSync
                 var directory = DirectoryFor(request.Folder, conference);
                 CheckLink(directory);
                 Directory.CreateDirectory(directory);
+                foreach (var retired in request.Retire ?? [])
+                    Retire(request.Folder, conference, retired);
                 foreach (var file in (request.Publish ?? []).Where(f => f.Conference == conference))
                 {
                     try
