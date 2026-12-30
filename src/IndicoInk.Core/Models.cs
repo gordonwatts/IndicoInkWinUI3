@@ -108,6 +108,10 @@ public static class Links
             : null;
     }
 
+    // Bump the detector version whenever the criteria for hiding a page change.
+    public static string BuildCacheKey(FileInfo pdf) =>
+        "builds/v2/" + Hash(pdf.FullName + pdf.Length + "|" + pdf.LastWriteTimeUtc.Ticks);
+
     public static string Hash(string text) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 }

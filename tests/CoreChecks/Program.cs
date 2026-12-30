@@ -134,7 +134,7 @@ if (args is ["--seed" or "--seed-navigator" or "--seed-list", var folder, var pd
         var stamp = new FileInfo(store.CachePath(key));
         // Two consecutive builds let the smoke test distinguish a targeted
         // reveal from accidentally turning on every page.
-        store.Setting("builds/" + Links.Hash(stamp.FullName + stamp.Length + "|" + stamp.LastWriteTimeUtc.Ticks),
+        store.Setting(Links.BuildCacheKey(stamp),
             new[] { 20, 21 });
         var deck = store.Open(key);
         foreach (var page in new[] { 1, 96 })

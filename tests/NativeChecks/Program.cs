@@ -145,6 +145,7 @@ internal static class Program
         var doc = await Slides.Open(file);
         if (doc.PageCount != 3)
             throw new InvalidDataException("Expected three native PDF pages.");
+        await BuildDetectorChecks.Run(temp);
         await CheckOptionalPdf(temp, db, data, doc);
         var again = await slides.Fetch(b, mat, default);
         if (fetch.Requests != 1 || again != file)
