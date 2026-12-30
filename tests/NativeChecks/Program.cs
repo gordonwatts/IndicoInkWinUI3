@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using IndicoInk;
 using IndicoInk.Core;
 
-internal static class Program
+internal static partial class Program
 {
     [STAThread]
     private static int Main(string[] args)
@@ -142,6 +142,7 @@ internal static class Program
         var b = new Book(uri, talk.Id, mat.Url);
         await CheckAccess(db, uri, data);
         await GoogleSlidesChecks.Run(temp, data);
+        await CheckPowerPoint(Path.Combine(temp, "conversion"), data);
         var file = await slides.Fetch(b, mat, default);
         var doc = await Slides.Open(file);
         if (doc.PageCount != 3)
@@ -270,7 +271,7 @@ internal static class Program
             var converter = new Slides(
                 db,
                 new Network(_ => null, new Payload(await File.ReadAllBytesAsync(ppt)))
-            );
+            ) { ConfirmPowerPoint = () => Task.FromResult(PowerPointChoice.Convert) };
             var result = await converter.Fetch(new(uri, "t", power.Url), power, default);
             if ((await Slides.Open(result)).PageCount != 1)
                 throw new InvalidDataException("Expected one converted slide.");
