@@ -47,6 +47,8 @@ internal sealed partial class Workspace
             emptySlides.Visibility == Visibility.Visible)
         {
             selectedSlide = current;
+            // The scroll extent can still be zero until the next layout pass.
+            presentationAnchor = (current, 0);
             fraction = 0;
         }
         var filter = Filter;

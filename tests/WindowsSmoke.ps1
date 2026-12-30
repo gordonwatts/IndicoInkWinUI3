@@ -828,8 +828,9 @@ try {
     if(!$number){throw 'Missing slide 2 in the persistent navigator.'}
     Invoke-Element $number
     $null=Find-Control 'Slide 2 / 3'
-    # Let animated navigation finish before changing the length of the slide list.
-    Start-Sleep -Milliseconds 450
+    # Wait for the animated jump to settle before changing the slide list.
+    Start-Sleep -Milliseconds 750
+    $null=Find-Control 'Slide 2 / 3'
     Invoke-Control 'Show only annotated slides'
     $null=Find-Control 'No annotated slides yet.'
     Invoke-Control 'Show only annotated slides'
