@@ -37,6 +37,7 @@ public sealed partial class MainWindow
     {
         var connection = Db.SyncConnection;
         syncCaption = Label("");
+        localOnlyList = Column();
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
             syncCaption, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         var actions = Tools(Btn(connection == null ? "Choose sync folder" : "Locate sync folder",
@@ -56,7 +57,7 @@ public sealed partial class MainWindow
         UpdateSyncCaption();
         return Surface(Column(Label("Folder sync", 20),
             Label(connection?.Folder ?? "Choose the same OneDrive or Dropbox folder on each computer."),
-            syncCaption, actions), 12);
+            syncCaption, actions, localOnlyList), 12);
     }
 
     private async Task PairFolder(CancellationToken ct)
@@ -276,6 +277,7 @@ public sealed partial class MainWindow
 
     private void UpdateSyncCaption()
     {
+        refreshTalkWarning?.Invoke();
         if (syncCaption == null)
             return;
         var connection = Db.SyncConnection;
@@ -292,13 +294,7 @@ public sealed partial class MainWindow
                 : "Local changes are saved.");
             if (Db.WaitingSync > 0)
                 text.Add("Some shared edits are waiting for their conference agenda.");
-            var localOnly = Db.LocalOnlyChanges();
-            if (localOnly.Count > 0)
-            {
-                text.Add("These changes exceed sync limits and remain on this device. "
-                    + "Shorten long notes to 65,536 characters or fewer, or split them across notes.");
-                text.AddRange(localOnly);
-            }
+            UpdateLocalOnlyList();
             if (syncError != null)
                 text.Add(syncError);
             if (folderLarge)

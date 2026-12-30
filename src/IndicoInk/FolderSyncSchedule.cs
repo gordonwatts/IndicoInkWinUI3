@@ -164,6 +164,7 @@ public sealed partial class MainWindow
 
     private void ScheduleFolderSync()
     {
+        if (viewer != null) refreshTalkWarning?.Invoke();
         if (!SyncEnabled)
             return;
         syncRequested = true;

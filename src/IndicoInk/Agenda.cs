@@ -598,6 +598,7 @@ public sealed partial class MainWindow
         );
         if (t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/"))
             panel.Children.Add(Btn("Open linked agenda", () => OpenLinkedAgenda(t)));
+        panel.Children.Add(TalkSyncWarning(ev.Url, t));
         if (t.Archived)
             panel.Children.Add(
                 Label(
