@@ -634,7 +634,7 @@ public sealed partial class MainWindow
                 })));
             if (m.IsSlide && File.Exists(Db.CachePath(b)))
                 actions.Children.Add(
-                    Btn("Check for updated slides", () => Run(ct => CheckVersion(b, m, ct)))
+                    Btn("Check for updated slides", () => Run(ct => WithSlideRecovery(t, m, b, ct, () => CheckVersion(b, m, ct, t))))
                 );
             actions.Children.Add(Btn("Open URL", () => Run(_ => Launch(m.Url))));
             actions.Children.Add(Btn("Copy URL", () => Copy(m.Url)));
@@ -649,7 +649,7 @@ public sealed partial class MainWindow
                 var count = pages == 1 ? "1 annotated page" : $"{pages} annotated pages";
                 var status = available ? $"Local PDF dated {date:d}" : "Original PDF unavailable";
                 versions.Children.Add(Label($"{versionLabel} · {count} · {status}"));
-                var options = Tools(Btn(available ? "Open saved version" : "Open ink and text",
+                var options = Tools(Btn(available ? OpenMarked : OpenInk,
                     () => Run(ct => OpenWorkspace(t, m, ct, prior.Version, !available))));
                 if (!available && prior.Version != Book.UnknownVersion)
                     options.Children.Add(Btn("Try downloading this version",
@@ -669,7 +669,7 @@ public sealed partial class MainWindow
         };
     }
 
-    private async Task CheckVersion(Book book, Material m, CancellationToken ct)
+    private async Task CheckVersion(Book book, Material m, CancellationToken ct, Talk? details = null)
     {
         var current = Db.CachePath(book);
         if (!File.Exists(current))
@@ -686,25 +686,53 @@ public sealed partial class MainWindow
                 Report("The cached slides are current.");
                 return;
             }
+            var selected = Db.CachedVersion(book);
+            if (selected != null && original != selected)
+                throw new InvalidDataException("The cached PDF differs from the selected version. Your annotations are unchanged.");
             var annotated = Db.Pages(Db.Open(book)).Count;
-            if (
-                annotated > 0
-                && !await Dialog(
-                    "Use updated slides?",
-                    Label($"Use the new PDF without moving your notes? The earlier PDF and its {annotated} annotated page(s) will remain in Materials and details under Open saved version."),
-                    "Use updated slides",
-                    "Keep current slides"
-                )
-            )
+            var transfer = new CheckBox { Content = "Copy annotations to uniquely matching slides", IsChecked = false };
+            if (annotated > 0 && !await Dialog("Use updated slides?",
+                Column(Label($"The original PDF and its {annotated} annotated page(s) will remain available under {OpenMarked}."),
+                    transfer, Caption("Only slides with the same size and identical rendering in both decks qualify. Changed or repeated slides and pages that already have notes need review.")),
+                "Use updated slides", "Keep current slides"))
             {
                 Report("Kept the annotated copy.");
                 return;
             }
+            Dictionary<int, int>? matches = null;
+            if (transfer.IsChecked == true)
+            {
+                Report("Comparing slides…");
+                matches = await SlideMatching.Compare(current, candidate, ct);
+            }
             ct.ThrowIfCancellationRequested();
-            if (Db.CachedVersion(book) == null)
+            if (selected == null)
                 Db.BindCachedBook(book, current, original, adoptLegacy: true);
-            Db.BindCachedBook(book, candidate, digest);
-            Report("Updated cached slides.");
+            var update = Db.ReplaceSlides(book, original, candidate, digest, matches);
+            // Adopting a pre-versioned cache copies its file. Remove that duplicate
+            // only after success, unless sync still owns unversioned annotations.
+            if (selected == null && !Db.AnnotatedVersions(book).Any(v => v.Version == Book.UnknownVersion))
+            {
+                try { File.Delete(current); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    update = update with { CleanupPending = true };
+                }
+            }
+            var summary = "Updated cached slides.";
+            if (matches != null)
+            {
+                summary += $" Copied annotations from {update.Copied} page(s).";
+                if (update.Review.Count > 0)
+                    summary += " Review these original pages without a unique, empty match: " + string.Join(", ", update.Review) + ".";
+            }
+            if (update.CleanupPending) summary += " Could not remove the unused old PDF.";
+            Report(summary);
+            if (details != null) Details(details);
+            var prior = Db.AnnotatedVersions(book).Where(v => v.Version != digest).ToList();
+            if (prior.Count > 0 && conference?.Url == book.Event &&
+                (details ?? conference.Talks.FirstOrDefault(t => t.Id == book.Talk)) is { } source)
+                await Recovery(source, m, prior, "Updated slides", summary, ct);
         }
         finally
         {
@@ -739,8 +767,16 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task OpenWorkspace(Talk t, Material? material, CancellationToken ct,
+    private Task OpenWorkspace(Talk t, Material? material, CancellationToken ct,
         string? documentVersion = null, bool annotationsOnly = false, NotebookAnchor? tag = null)
+    {
+        Task Open() => OpenReader(t, material, ct, documentVersion, annotationsOnly, tag);
+        return material == null || annotationsOnly ? Open()
+            : WithSlideRecovery(t, material, new(conference!.Url, t.Id, material.Url), ct, Open);
+    }
+
+    private async Task OpenReader(Talk t, Material? material, CancellationToken ct,
+        string? documentVersion, bool annotationsOnly, NotebookAnchor? tag)
     {
         var ev = conference!;
         var version = navigationVersion;
