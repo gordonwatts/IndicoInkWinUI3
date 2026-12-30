@@ -286,7 +286,12 @@ public sealed partial class Library : IDisposable
             );
             foreach (var t in merged.Talks)
             {
-                Exec("INSERT OR IGNORE INTO talks(event,id) VALUES($p0,$p1)", merged.Url, t.Id);
+                Exec(
+                    """
+                    INSERT INTO talks(event,id,selected) VALUES($p0,$p1,$p2)
+                    ON CONFLICT(event,id) DO UPDATE SET selected=excluded.selected
+                    WHERE talks.selected='' AND excluded.selected!=''
+                    """, merged.Url, t.Id, InitialDeck(t)?.Url ?? "");
                 // A new profile may receive the split catalog before deletion
                 // records addressed to an earlier, now retired identity.
                 if (importingSync && t.PreviousId is { Length: > 0 } previous)
@@ -461,6 +466,25 @@ public sealed partial class Library : IDisposable
         if (SyncConnection != null)
             Record(new("bookmark", url, id), Json(value));
     });
+
+    private static Material? InitialDeck(Talk talk) =>
+        talk.Materials.Where(m => m.IsSlide)
+            .OrderBy(m => m.Archived)
+            .ThenBy(m => m.IsPowerPoint)
+            .FirstOrDefault();
+
+    public Material? DefaultDeck(string url, Talk talk)
+    {
+        var choice = Selection(url, talk.Id);
+        var saved = talk.Materials.FirstOrDefault(m => m.Url == choice && m.IsSlide);
+        if (saved != null) return saved;
+
+        // Existing installations may have no choice yet. A talk split can also
+        // move the saved deck to a different talk, requiring a new default.
+        var initial = InitialDeck(talk);
+        if (initial != null) Select(new(url, talk.Id, initial.Url));
+        return initial;
+    }
 
     public string? Selection(string url, string id) =>
         Rows("SELECT selected FROM talks WHERE event=$p0 AND id=$p1", r => r.GetString(0), url, id)

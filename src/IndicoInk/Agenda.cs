@@ -229,7 +229,7 @@ public sealed partial class MainWindow
                 };
                 if (name == "Agenda" && !linked && slideCount > 1)
                 {
-                    var picker = DeckPicker(t, DefaultDeck(t), $"{slideCount} slide decks");
+                    var picker = DeckPicker(t, null, $"{slideCount} slide decks");
                     Grid.SetRow(picker, 2);
                     Grid.SetColumnSpan(picker, 2);
                     g.Children.Add(picker);
@@ -544,18 +544,35 @@ public sealed partial class MainWindow
         }, "Opening linked agenda…");
     }
 
-    internal DropDownButton DeckPicker(Talk talk, Material? selected, string caption)
+    internal DropDownButton DeckPicker(Talk talk, Material? viewing, string caption)
     {
         var menu = new MenuFlyout();
-        foreach (var deck in talk.Materials.Where(m => m.IsSlide))
+        menu.Opening += (_, _) =>
         {
-            var option = new RadioMenuFlyoutItem { Text = deck.ToString(), IsChecked = selected?.Url == deck.Url };
-            option.Click += (_, _) =>
+            menu.Items.Clear();
+            var preferred = DefaultDeck(talk)?.Url;
+            foreach (var deck in talk.Materials.Where(m => m.IsSlide))
             {
-                if (viewer?.Book.Deck != deck.Url || viewer.Talk.Id != talk.Id) SwitchWorkspace(talk, deck);
-            };
-            menu.Items.Add(option);
-        }
+                var label = (deck.Url == preferred ? "Default deck · " : "") + deck;
+                var option = Command(label, () => SwitchWorkspace(talk, deck));
+                if (deck.Url == viewing?.Url)
+                {
+                    option.Icon = new SymbolIcon(Symbol.Accept);
+                    option.IsEnabled = false;
+                }
+                menu.Items.Add(option);
+            }
+            if (viewing != null && viewing.Url != preferred)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                menu.Items.Add(Command("Set as default", () => Run(_ =>
+                {
+                    Db.Select(new(conference!.Url, talk.Id, viewing.Url));
+                    Report("Default deck · " + viewing);
+                    return Task.CompletedTask;
+                })));
+            }
+        };
         return Named(new DropDownButton
         {
             Content = new TextBlock { Text = caption, TextTrimming = TextTrimming.CharacterEllipsis },
@@ -563,16 +580,7 @@ public sealed partial class MainWindow
         }, "Choose slide deck for " + talk.Title);
     }
 
-    internal Material? DefaultDeck(Talk t)
-    {
-        var decks = t
-            .Materials.Where(m => m.IsSlide)
-            .OrderBy(m => m.Archived)
-            .ThenBy(m => m.IsPowerPoint)
-            .ToList();
-        var choice = Db.Selection(conference!.Url, t.Id);
-        return decks.FirstOrDefault(m => m.Url == choice) ?? decks.FirstOrDefault();
-    }
+    internal Material? DefaultDeck(Talk t) => Db.DefaultDeck(conference!.Url, t);
 
     private void Details(Talk t, double restore = 0, bool revealDefault = false)
     {
@@ -607,7 +615,7 @@ public sealed partial class MainWindow
         panel.Children.Add(Label("Slide materials", 20));
         var selected = DefaultDeck(t)?.Url;
         if (t.Materials.Count(m => m.IsSlide) > 1)
-            panel.Children.Add(Caption("Open slides makes that deck the default after it opens. Set as default changes the deck without opening it."));
+            panel.Children.Add(Caption("Opening slides keeps the default deck. Choose Set as default to change which deck opens from the talk title."));
         foreach (var m in t.Materials.OrderByDescending(m => m.Url == selected))
         {
             var b = new Book(ev.Url, t.Id, m.Url);
@@ -815,7 +823,6 @@ public sealed partial class MainWindow
         }
         viewer?.Dispose();
         viewer = next;
-        if (material != null && documentVersion == null) Db.Select(b);
         talk = t;
         reader.Children.Clear();
         reader.Children.Add(next.Root);
