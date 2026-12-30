@@ -636,9 +636,12 @@ public sealed partial class MainWindow
                 actions.Children.Add(
                     Btn("Check for updated slides", () => Run(ct => CheckVersion(b, m, ct)))
                 );
-            actions.Children.Add(Btn("Open URL", () => Run(_ => Launch(m.Url))));
+            actions.Children.Add(Btn(m.IsGoogle ? "Open original in browser" : "Open URL",
+                () => Run(_ => Launch(m.Url))));
             actions.Children.Add(Btn("Copy URL", () => Copy(m.Url)));
             var versions = Column(materialHeading, actions);
+            if (m.IsGoogle)
+                versions.Children.Insert(1, Caption("Google Slides · IndicoInk opens a PDF snapshot. Changes to the original won’t appear until you check for updated slides."));
             foreach (var prior in Db.AnnotatedVersions(b)
                 .Where(v => v.Version != Db.CachedVersion(b) || !File.Exists(Db.CachePath(v))))
             {
@@ -769,7 +772,8 @@ public sealed partial class MainWindow
                         downloadBar.Value = Math.Min(1, (double)p.Bytes / p.Total.Value);
                         downloadBar.Visibility = Visibility.Visible;
                     }
-                    Report($"Downloading {material.Title} · {amount} MB");
+                    var message = material.IsGoogle ? Slides.GoogleDownload : $"Downloading {material.Title}";
+                    Report($"{message} · {amount} MB");
                 });
                 long last = 0;
                 try

@@ -141,6 +141,7 @@ internal static class Program
         var slides = new Slides(db, new Network(_ => null, fetch));
         var b = new Book(uri, talk.Id, mat.Url);
         await CheckAccess(db, uri, data);
+        await GoogleSlidesChecks.Run(temp, data);
         var file = await slides.Fetch(b, mat, default);
         var doc = await Slides.Open(file);
         if (doc.PageCount != 3)

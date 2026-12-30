@@ -10,6 +10,9 @@ namespace IndicoInk;
 internal sealed class Slides(Library library, Network network,
     Func<Uri, Stream, CancellationToken, Task>? verifyPdf = null)
 {
+    internal const string GoogleDownload = "Downloading a PDF copy from Google Slides…";
+    internal Action<string>? Report { get; init; }
+
     public async Task<string> Fetch(
         Book book,
         Material material,
@@ -113,7 +116,10 @@ internal sealed class Slides(Library library, Network network,
         var converted = temp + ".converted.pdf";
         try
         {
-            var url = Links.GoogleExport(material.Url)
+            var export = Links.GoogleExport(material.Url);
+            if (export != null)
+                Report?.Invoke(GoogleDownload);
+            var url = export
                 ?? Links.Web(material.Url)
                 ?? throw new InvalidDataException("Unsupported slide URL.");
             await using (
