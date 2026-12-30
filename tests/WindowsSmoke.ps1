@@ -956,13 +956,24 @@ try {
         Invoke-Control 'Undo'
         Invoke-Control 'Redo'
         $null=Find-Control 'Slide 1, annotated'
+        Invoke-Control 'Next page'
+        $null=Find-Control 'Slide 2 / 3'
         Invoke-Control 'Show only annotated slides'
+        $null=Find-Control 'Slide 1 / 3'
+        if((Find-Control 'Next page').Current.IsEnabled){throw 'Filtered navigation exposes unmarked slides.'}
+        $hidden=$win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'SlidePage2'))
+        if($hidden -and !$hidden.Current.BoundingRectangle.IsEmpty){throw 'Slide 2 still occupies the annotated roll.'}
         Invoke-SavedNote "Edited note`nwith a second line"
         Invoke-Control 'Cancel note on page 1'
         Invoke-SavedNote "Edited note`nwith a second line"
         Invoke-Control 'Delete note on page 1'
         $null=Find-Control 'No annotated slides yet.'
+        $null=Find-Control 'No slides to show'
+        Assert-Visible 'Show all slides'
         Invoke-Control 'Undo'
+        $null=Find-Control 'Slide 1, annotated'
+        $null=Find-Control 'Slide 1 / 3'
     }
     Start-Sleep -Milliseconds 300
     if($Pointer){Invoke-Control 'Undo';Invoke-Control 'Redo'}
@@ -1004,7 +1015,7 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
         if((Find-Control 'Next reference slide').Current.IsEnabled){throw 'The reference deck did not inherit the slide filter.'}
         Invoke-Control 'Reference 1 / 3'
-        Invoke-Control 'Annotated slides only (list and arrows)'
+        Invoke-Control 'Annotated only'
         [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
 
         Set-TestSize 579 405
