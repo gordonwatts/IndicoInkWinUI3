@@ -899,9 +899,14 @@ public sealed partial class MainWindow : Window
             return remember.IsChecked == true ? AgendaConsent.Always : AgendaConsent.Send;
         }, service =>
         {
-            Prefs = Prefs with { TrustedAgendaServices = [.. Prefs.TrustedAgendaServices, service] };
+            Prefs = Prefs with { TrustedAgendaServices = [.. Prefs.TrustedAgendaServices.Append(service).Distinct()] };
             SavePrefs();
-        }, ct);
+        }, ct, setup: new AgendaSetup(
+            explanation => Dialog("Use AI to read this agenda?", Scroll(Column(
+                Label("AI can turn the schedule on this webpage into an agenda. This requires an AI provider’s API key, not an Indico token."),
+                Label(explanation),
+                Caption("You’ll review the request before anything is sent."))), "Set up AI…"),
+            () => ConfigureAgendaAI(ct)));
     }
 
     private async Task<T> WithKey<T>(Func<Task<T>> action)
