@@ -416,10 +416,18 @@ try {
             Send-TestKey '{RIGHT}'
             Send-TestKey ' '
         } else {Invoke-Element $last}
-        $roll=(Find-Control 'SlideRoll' -ById).GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
-        for($i=0;$i -lt 50 -and $roll.Current.VerticalScrollPercent -lt 99;$i++){Start-Sleep -Milliseconds 100}
-        if($roll.Current.VerticalScrollPercent -lt 99){throw 'The animated jump did not reach the final slide.'}
         $null=Find-Control 'Slide 96 / 96'
+        # With only two visible pages, the last page can start well before 99% scroll.
+        $roll=Find-Control 'SlideRoll' -ById
+        $destination=Find-Control 'SlidePage96' -ById
+        for($i=0;$i -lt 50;$i++){
+            $visible=$destination.Current.BoundingRectangle
+            $viewport=$roll.Current.BoundingRectangle
+            if(!$visible.IsEmpty -and $visible.Height -gt 0 -and $visible.Top -ge $viewport.Top-2 -and
+                ($visible.Top -le $viewport.Top+2 -or $visible.Bottom -le $viewport.Bottom+2)){break}
+            Start-Sleep -Milliseconds 100
+        }
+        if($i -eq 50){throw 'The animated jump did not reach the final slide.'}
         Capture-Review 'long-deck-last-slide'
         foreach($name in 'Pen','Text','Eraser','Pan','Pen color','Pen thickness'){Assert-Visible $name}
         if($KeyboardNavigator){Tab-To 'Back to agenda';Send-TestKey '{ENTER}'} else {Invoke-Control 'Back to agenda'}
@@ -471,9 +479,11 @@ try {
                 if($range.Value -lt .49 -or $range.Value -gt .51 -or $notice.Current.Name -notmatch ' of '){throw 'Expected a half-full progress bar and both amounts.'}
                 $stream.Write($pdf,$half,$pdf.Length-$half)
             } finally {$client.Dispose()}
-            $null=Find-Control 'Slide 1 / 3'
+            $null=Find-Control 'No slides to show'
             if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$barCondition)){throw 'Download bar survived opening.'}
             $null=Find-Control 'No annotated slides yet.'
+            Invoke-Control 'Show all slides'
+            $null=Find-Control 'Slide 1 / 3'
             Invoke-Control 'Choose slide deck for Tracking workshop'
             Invoke-Control 'Conference slides'
             $null=Find-Control 'Slide 96 / 96'
