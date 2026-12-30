@@ -12,7 +12,9 @@ internal static class Artwork
         // PDF render options use logical pixels. Use the decoded bitmap's aspect
         // ratio and map the entire source into the same pixel space as the marks.
         int height = slide == null ? 2200 : Math.Max(1, (int)Math.Round((double)width * slide.Height / slide.Width));
-        using var image = new Bitmap(width, height, PixelFormat.Format32bppArgb);
+        var tags = NotebookTag.Groups(marks);
+        int margin = tags.Count == 0 ? 0 : 120;
+        using var image = new Bitmap(width + margin, height, PixelFormat.Format32bppArgb);
         image.SetResolution(96, 96);
         using (var g = Graphics.FromImage(image))
         {
@@ -26,8 +28,23 @@ internal static class Artwork
                     0, 0, slide.Width, slide.Height, GraphicsUnit.Pixel);
             }
             g.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
+            if (tags.Count > 0)
+            {
+                g.FillRectangle(Brushes.AliceBlue, 0, 0, margin, height);
+                var step = Math.Min(48f, (float)height / tags.Count);
+                using var font = new Font("Segoe UI", Math.Min(32, step * .7f), GraphicsUnit.Pixel);
+                float next = 0;
+                for (int i = 0; i < tags.Count; i++)
+                {
+                    var y = Math.Clamp(tags[i].Top * height, next, Math.Max(next, height - (tags.Count - i) * step));
+                    g.DrawString(tags[i].Anchor.Slide.ToString(), font, Brushes.MidnightBlue, 6, y);
+                    g.DrawLine(Pens.SteelBlue, margin - 22, y + step / 2, margin, tags[i].Top * height);
+                    next = y + step;
+                }
+                g.TranslateTransform(margin, 0);
+            }
             foreach (var mark in marks)
-                Paint(g, mark, image.Width, image.Height, overflow);
+                Paint(g, mark, width, height, overflow);
         }
         using var result = new MemoryStream();
         image.Save(result, ImageFormat.Png);

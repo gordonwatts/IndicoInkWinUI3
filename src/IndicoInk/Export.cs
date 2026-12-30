@@ -95,19 +95,16 @@ public sealed partial class MainWindow
                             ct.ThrowIfCancellationRequested();
                             string label = (book.IsNotebook ? "Note page " : "Slide ") + p;
                             Report("Exporting " + t.Title + " · " + label);
-                            var marks = Db.Marks(id, p);
+                            var marks = book.IsNotebook ? Db.NotebookMarks(id, p) : Db.Marks(id, p);
                             var overflow = new List<string>();
                             byte[] bytes = await RenderMarks(pdf, p, marks, overflow);
                             await output.WriteLineAsync($"### {label}\n");
                             bool unavailable = pdf != null && !Slides.HasPage(pdf, p);
                             if (unavailable)
                                 await output.WriteLineAsync("- Slide outside the cached PDF. Only ink and text are shown.\n");
-                            if (book.IsNotebook && Db.SlideLink(id, p) is { } reference)
-                                await output.WriteLineAsync(
-                                    $"- Reference slide: {reference.Slide} · [Slide source]({Link(reference.Deck)}) · PDF version `{reference.Version}`\n"
-                                );
-                            else if (book.IsNotebook && Db.Reference(id, p) is int slide)
-                                await output.WriteLineAsync($"- Reference slide: {slide}\n");
+                            if (book.IsNotebook)
+                                foreach (var tag in NotebookTag.Groups(marks))
+                                    await output.WriteLineAsync(tag.Markdown() + "\n");
                             await output.WriteLineAsync(
                                 $"![{label}](data:image/png;base64,{Convert.ToBase64String(bytes)})\n{Artwork.FullNotes(overflow)}"
                             );

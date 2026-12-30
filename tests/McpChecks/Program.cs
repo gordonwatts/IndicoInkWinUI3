@@ -59,7 +59,12 @@ try
     await HistoryChecks.Run(client, desktop, conference, ct);
     var mark = new Mark("test", "#ff0000", 20, [new(.4f, .5f), new(.6f, .5f)]);
     desktop.Change(desktop.Open(book), [new(1, null, mark)]);
-    desktop.Change(desktop.Open(book with { Deck = Book.Notebook }), [new(2, null, mark)]);
+    var tags = new NotebookRuns();
+    var source = new SlideReference(book.Deck, new string('a', 64), 2);
+    desktop.Change(desktop.Open(book with { Deck = Book.Notebook }), [
+        new(2, null, mark with { Anchor = tags.Capture(2, source) }),
+        new(2, null, mark with { Id = "text", Text = "Follow-up", Points = [new(.25f, .7f)],
+            Anchor = tags.Capture(2, source with { Slide = 12 }) })]);
     var talks = await Call("list_talks", new() { ["url"] = url, ["annotatedOnly"] = true });
     Check(talks.Contains("Opening") && !talks.Contains("Closing"), "Annotated filter failed");
     var export = (await client.ListToolsAsync(cancellationToken: ct)).Single(t => t.Name == "export_notes");
@@ -78,6 +83,8 @@ try
     Check(File.ReadAllText(path) == markdown && Directory.GetDirectories(root, "indicoink-*").Length == 1,
         "Rejected export left files or replaced notes");
     Check(markdown.Contains("Slide 1") && markdown.Contains("Note page 2"), "Missing notes");
+    Check(markdown.Contains("Reference slide: 2 ") && markdown.Contains("Reference slide: 12 ")
+        && markdown.Contains(source.Version), "Lost notebook slide tags");
     foreach (var file in new[] { "page-0001.png", "page-0002.png" })
     {
         var images = Directory.GetDirectories(root, "indicoink-*").Single();

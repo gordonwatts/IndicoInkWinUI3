@@ -95,7 +95,7 @@ internal sealed partial class SlidePage
         }
         float x = (float)Math.Clamp(point.X / Frame.Width, 0, 1);
         float y = (float)Math.Clamp(point.Y / Frame.Height, 0, 1);
-        var draft = new Mark(Mark.NewId(), workspace.Color, 1, [new(x, y)], "", .26f);
+        var draft = new Mark(Mark.NewId(), workspace.Color, 1, [new(x, y)], "", .26f, CaptureAnchor());
         var card = new NoteCard(this, null, draft);
         notes!.Children.Add(card);
         EditNote(card);

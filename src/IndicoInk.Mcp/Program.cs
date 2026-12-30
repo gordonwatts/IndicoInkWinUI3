@@ -95,7 +95,7 @@ public sealed partial class LibraryTools(string folder, Network network)
     private static Conference Find(Library db, string url) =>
         db.Get(url) ?? throw new McpException("Use a saved URL from list_conferences.");
 
-    private record Page(Talk Talk, string? Pdf, int Number, List<Mark> Marks, int? Reference);
+    private record Page(Talk Talk, string? Pdf, int Number, List<Mark> Marks);
 
     private static (Conference, List<Page>) Capture(Library db, string url, string? talkId)
     {
@@ -107,8 +107,7 @@ public sealed partial class LibraryTools(string folder, Network network)
         {
             var pdf = book.IsNotebook ? null : db.AnnotatedPdfPath(book);
             foreach (var page in db.Pages(id))
-                pages.Add(new(talk, pdf, page, db.Marks(id, page),
-                    pdf == null ? db.Reference(id, page) : null));
+                pages.Add(new(talk, pdf, page, book.IsNotebook ? db.NotebookMarks(id, page) : db.Marks(id, page)));
         }
         if (pages.Count == 0)
             throw new McpException("No saved annotations for this selection. Check list_talks.");
@@ -167,8 +166,9 @@ public sealed partial class LibraryTools(string folder, Network network)
                 await File.WriteAllBytesAsync(Path.Combine(dir, image), Artwork.ExportPng(slide, page.Marks, 1600, overflow), ct);
                 var label = (pdf == null ? "Note page " : "Slide ") + page.Number;
                 await output.WriteLineAsync($"### {label}\n");
-                if (page.Reference is int number)
-                    await output.WriteLineAsync($"Reference slide: {number}\n");
+                if (page.Pdf == null)
+                    foreach (var tag in NotebookTag.Groups(page.Marks))
+                        await output.WriteLineAsync(tag.Markdown() + "\n");
                 await output.WriteLineAsync($"![{label}]({images}/{image})\n{Artwork.FullNotes(overflow)}");
             }
             await File.WriteAllTextAsync(temporary, output.ToString(), ct);

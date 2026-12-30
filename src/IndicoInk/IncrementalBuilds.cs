@@ -41,13 +41,25 @@ internal sealed partial class Workspace
         // Capturing the fraction before reflow preserves partial slides at any zoom.
         var fraction = preservePosition && restored && scroll.VerticalOffset > 0
             ? PageFraction() : (double?)null;
+        var filter = Filter;
+        if (filter.Select(current) is int selected && selected != current)
+        {
+            SetCurrent(selected);
+            selectedSlide = selected;
+            fraction = restored && preservePosition ? 0 : null;
+        }
         foreach (var p in pages)
-            p.Frame.Visibility = p.Number != current && FilteredBuild(p.Number)
-                ? Visibility.Collapsed : Visibility.Visible;
+        {
+            bool visible = filter.Includes(p.Number) && (p.Number == current || !FilteredBuild(p.Number));
+            p.Frame.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            if (!visible) p.Release();
+        }
+        emptySlides.Visibility = Empty ? Visibility.Visible : Visibility.Collapsed;
+        SyncNavigator(true);
         if (fraction.HasValue)
         {
             Root.UpdateLayout();
-            var top = PageTop(current) + fraction.Value * pages[current - 1].Frame.Height;
+            var top = Empty ? 0 : PageTop(current) + fraction.Value * pages[current - 1].Frame.Height;
             scroll.ChangeView(null, Math.Max(0, top * scroll.ZoomFactor), null, true);
         }
         if (pageMenu.IsOpen) ListPages();
