@@ -729,9 +729,11 @@ public sealed partial class MainWindow : Window
         if (item.HideLocally)
             commands.Add(Command("Delete on all devices…", () => Remove(true)));
         var actions = More("Actions for " + item.Title, [.. commands]);
-        var stamp = DateTimeOffset.FromUnixTimeMilliseconds(item.Opened).ToLocalTime().ToString("g");
+        var stamp = item.Opened is long opened
+            ? "Opened " + DateTimeOffset.FromUnixTimeMilliseconds(opened).ToLocalTime().ToString("g")
+            : "No local open recorded";
         var panel = Column(heading,
-            Caption(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, "Opened " + stamp }
+            Caption(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, stamp }
                 .Where(v => v.Length > 0))),
             Caption($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {offline}"));
         panel.Spacing = 4;

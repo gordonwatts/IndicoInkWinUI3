@@ -26,7 +26,7 @@ await server.RunAsync();
 
 public sealed partial class LibraryTools(string folder, Network network)
 {
-    [Description("List saved conferences in library order by default (includes adds and refreshes). " +
+    [Description("List saved conferences in library order by default (most recent local opens first, unknown times last). " +
         "lastOpened is the last local agenda open. lastAnnotated is the latest saved ink or text edit, " +
         "including synced edits. Both are ISO 8601 UTC timestamps or null when unknown.")]
     public string ListConferences(

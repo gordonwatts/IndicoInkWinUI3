@@ -113,7 +113,7 @@ To unregister, choose **Remove** beside the installed client in **Settings → M
 
 For other stdio clients, hover over the ⓘ beside **Settings → MCP server** to see the startup command. Click or tap it and choose **Copy executable path**. Paste that path into your client's command field, choose stdio and leave the arguments empty.
 
-- `list_conferences()` returns saved meetings in library order, which includes additions and refreshes. Use the exact returned URL for subsequent calls.
+- `list_conferences()` returns saved meetings in library order, with the most recent local opens first and unknown times last. Adding, refreshing or syncing a conference does not count as opening it. Use the exact returned URL for subsequent calls.
   - `list_conferences(sortBy="lastOpened", limit=5)` lists the five most recently opened agendas on this device, including meetings without notes.
   - `list_conferences(annotatedOnly=true, sortBy="lastAnnotated", limit=5)` lists the five meetings with notes edited most recently. Ink and text edits on slides and notebook pages count, including erasing, undo and redo. Sync carries the original edit time.
   - Both timestamps are ISO 8601 UTC or `null` for unknown history, including meetings saved before tracking began. Explicit time sorts put unknowns last, with URL breaking ties. The default is newest first. Pass `order="asc"` for oldest first. The optional positive limit applies after filtering and sorting.
