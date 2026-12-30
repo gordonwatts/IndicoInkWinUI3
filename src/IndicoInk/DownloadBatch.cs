@@ -7,9 +7,7 @@ internal sealed class DownloadBatch(Conference conference)
     internal sealed record Job(Talk Talk, Material Deck);
     internal sealed record Failure(Job Job, string Message);
 
-    private List<Job> pending = conference.Talks.Where(t => !t.Archived)
-        .SelectMany(t => t.Materials.Where(m => m.IsSlide && !m.Archived).Select(m => new Job(t, m)))
-        .ToList();
+    private List<Job> pending = conference.CurrentPresentations().Select(p => new Job(p.Talk, p.Deck)).ToList();
 
     public int Available { get; private set; }
     public int Total => Available + pending.Count;
