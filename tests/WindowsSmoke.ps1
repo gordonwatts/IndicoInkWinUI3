@@ -188,8 +188,12 @@ try {
         $codex=Join-Path $config 'config.toml'
         $claude=Join-Path $config '.claude.json'
         $entry="[mcp_servers.indicoink]`ncommand = 'C:\Moved folder\IndicoInk.Mcp.exe'"
-        Set-Content $codex $entry
-        Set-Content $claude '{"mcpServers":{"indicoink":{"command":"IndicoInk.Mcp.exe"}}}'
+        $claudeEntry='{"mcpServers":{"indicoink":{"command":"IndicoInk.Mcp.exe"}}}'
+        $hasServer=Test-Path (Join-Path (Split-Path $app) 'Mcp/IndicoInk.Mcp.exe')
+        if(!$hasServer){
+            Set-Content $codex $entry
+            Set-Content $claude $claudeEntry
+        }
         $saved=$env:CODEX_HOME,$env:CLAUDE_CONFIG_DIR,$env:PATH
         try {
             $env:CODEX_HOME=$env:CLAUDE_CONFIG_DIR=$env:PATH=$config.FullName
@@ -199,6 +203,26 @@ try {
         $open=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Open Navigation')
         if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$open)){Invoke-Control 'Open Navigation'}
         Invoke-Control 'Settings'
+        if($hasServer){
+            foreach($client in 'Codex','Claude Code'){
+                $file,$contents=if($client -eq 'Codex'){$codex,$entry}else{$claude,$claudeEntry}
+                Invoke-Control "Install MCP server for $client"
+                $null=Find-Control "Connect $client to IndicoInk?"
+                $null=Find-Control "$client will be able to list your conferences, read and export your notes and slides, and add conferences using your saved credentials."
+                $null=Find-Control 'This access applies to all projects under your Windows account, even when IndicoInk is closed. To revoke access, choose Remove in Settings → MCP server and restart the client.'
+                $null=Find-Control 'Connect' -Button
+                Invoke-Control 'Cancel'
+                Start-Sleep -Milliseconds 500
+                if(Test-Path $file){throw "Cancel changed the $client registration."}
+                Invoke-Control "Install MCP server for $client"
+                $null=Find-Control "Connect $client to IndicoInk?"
+                # Simulate external registration while the dialog is open. No real CLI is on PATH.
+                Set-Content $file $contents
+                Invoke-Control 'Connect'
+                $null=Find-Control "Remove MCP server from $client"
+            }
+            Write-Output 'PASS MCP client disclosures, cancellation and recheck before registration.'
+        }
         function Start-McpRemoval($client){
             Invoke-Control "Remove MCP server from $client"
             $null=Find-Control "Remove MCP server from ${client}?"
