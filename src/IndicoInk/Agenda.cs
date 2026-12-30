@@ -907,51 +907,82 @@ public sealed partial class MainWindow
         };
         var secret = new PasswordBox { Header = "API key" };
         var savedKeys = Column();
-        string[] targets = [];
+        SavedKeys targets = new([]);
         var endpoint = new TextBox { Header = "Responses API base URL", Text = Prefs.Endpoint };
         var siteStatus = Caption("");
         var keyStatus = Caption("");
-        var endpointStatus = Caption("");
+        var endpointStatus = Column();
         var modelStatus = Caption("");
-        void ShowKey(TextBlock status, string key) =>
-            status.Text = targets.Contains(key, StringComparer.OrdinalIgnoreCase)
-                ? "API key saved on this device." : "No API key saved on this device.";
+        var token = new PasswordBox();
+        Grid SavedRow(string target, bool ai)
+        {
+            var address = ai ? SavedKeys.Service(target) : target;
+            var kind = ai ? "AI API key" : "Indico API key";
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var name = Label(address);
+            name.TextWrapping = TextWrapping.NoWrap;
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTipService.SetToolTip(name, address);
+            row.Children.Add(name);
+            var delete = Named(Btn("Delete", () => Run(async _ =>
+            {
+                if (!await Dialog($"Delete saved {kind}?", $"Remove the key for {address} from Windows Credential Manager on this device?", "Delete"))
+                    return;
+                Credentials.Delete(target);
+                RefreshKeys();
+                Report($"Removed the {kind} for {address} from this device.");
+            })), $"Delete {kind} for {address}");
+            Grid.SetColumn(delete, 1);
+            row.Children.Add(delete);
+            return row;
+        }
         void CheckSite()
         {
             var site = Links.Https(origin.Text.Trim());
             if (site == null)
                 siteStatus.Text = origin.Text.Length == 0 ? "" : "Enter an HTTPS site.";
             else
-                ShowKey(siteStatus, site.GetLeftPart(UriPartial.Authority));
+                siteStatus.Text = targets.HasSite(site.GetLeftPart(UriPartial.Authority))
+                    ? "Saving will replace the key for this site." : "No key saved for this site.";
         }
         void CheckEndpoint()
         {
             var url = Links.Web(endpoint.Text.Trim());
-            if (url == null)
-                endpointStatus.Text = "Enter an HTTPS or loopback endpoint.";
-            else
-                ShowKey(endpointStatus, WebAgenda.Key(Prefs with { Endpoint = url.AbsoluteUri }));
+            var current = url == null ? null : targets.ForEndpoint(url);
+            endpointStatus.Children.Clear();
+            endpointStatus.Children.Add(Caption(url == null ? "Enter an HTTPS or loopback endpoint."
+                : current == null ? "No AI API key saved for this service on this device."
+                : "AI API key saved for this service on this device."));
+            if (current != null)
+                endpointStatus.Children.Add(SavedRow(current, true));
+            token.Header = current == null ? "AI API key" : "Replace AI API key (leave blank to keep the saved key)";
+            var others = Column();
+            foreach (var service in targets.Services)
+                if (service != current)
+                    others.Children.Add(SavedRow(service, true));
+            if (others.Children.Count != 0)
+                endpointStatus.Children.Add(new Expander { Header = "Keys for other AI services", Content = others,
+                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
         }
         void RefreshKeys()
         {
-            targets = Credentials.Targets();
+            targets = new(Credentials.Targets());
             savedKeys.Children.Clear();
-            foreach (var key in targets)
-                savedKeys.Children.Add(Tools(Label(key), Btn("Delete key", () =>
-                    Run(async _ =>
-                    {
-                        if (await Dialog("Delete saved key?", key, "Delete"))
-                        {
-                            Credentials.Delete(key);
-                            RefreshKeys();
-                        }
-                    }))));
+            savedKeys.Children.Add(Caption(targets.Sites.Length == 0
+                ? "No Indico API keys saved on this device."
+                : "Indico API keys saved in Windows Credential Manager on this device"));
+            foreach (var site in targets.Sites)
+                savedKeys.Children.Add(SavedRow(site, false));
             CheckSite();
             CheckEndpoint();
         }
         origin.TextChanged += (_, _) => CheckSite();
         endpoint.TextChanged += (_, _) => CheckEndpoint();
         secret.PasswordChanged += (_, _) => keyStatus.Text = "";
+        keys.Children.Add(savedKeys);
+        keys.Children.Add(Label("Add or replace an Indico API key", 16));
         keys.Children.Add(origin);
         keys.Children.Add(siteStatus);
         keys.Children.Add(secret);
@@ -975,13 +1006,14 @@ public sealed partial class MainWindow
                     }
                     Credentials.Save(site, secret.Password.Trim());
                     secret.Password = "";
+                    origin.Text = "";
                     RefreshKeys();
                     Report("Key saved to Windows Credential Manager.");
                     return Task.CompletedTask;
                 })
             )
         );
-        keys.Children.Add(savedKeys);
+
         RefreshKeys();
         var extraction = Column();
         p.Children.Add(new Expander { Header = "Webpage agenda extraction", Content = extraction,
@@ -994,7 +1026,7 @@ public sealed partial class MainWindow
             ItemsSource = new[] { "none", "low", "medium", "high", "xhigh", "max" },
             SelectedItem = Prefs.Effort,
         };
-        var token = new PasswordBox { Header = "API key (leave blank to keep the saved key)" };
+
         foreach (var c in new FrameworkElement[] { endpoint, endpointStatus, model, modelStatus, effort, token })
             extraction.Children.Add(c);
         extraction.Children.Add(
