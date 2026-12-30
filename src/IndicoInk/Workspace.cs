@@ -466,9 +466,9 @@ internal sealed partial class Workspace : IDisposable
                 }
             };
         }
+        head.Spacing = 5;
         if (!IsReference)
             head.Children.Add(Host.TalkSyncWarning(Book.Event, Talk));
-        head.Spacing = 5;
         var layout = Sections(head, content);
         if (referenceCommands != null) ReservePaper(layout, referenceCommands);
         layout.RowSpacing = 0;
