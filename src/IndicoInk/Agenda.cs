@@ -466,6 +466,9 @@ public sealed partial class MainWindow
                 Command("Export event notes…", () => Run(ct => Export(null, ct))),
                 Command("Open event in browser", () => Run(_ => Launch(ev.Url))),
                 Command("Copy event URL", () => Copy(ev.Url)));
+            if (source.Flyout is MenuFlyout actions)
+                actions.Opening += (_, _) => ToolTipService.SetToolTip(actions.Items[0],
+                    Db.LastAgendaUpdate(ev.Url).Age(DateTimeOffset.UtcNow));
             source.Content = "Event actions  ▾";
             top.Spacing = 5;
             top.Children.Add(Caption(string.Join("  ·  ", new[] { ev.Dates,
