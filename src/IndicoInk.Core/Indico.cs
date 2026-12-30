@@ -88,6 +88,10 @@ public static class Indico
                         link.AbsoluteUri,
                         m.Str("mimetype", "content_type", "type")
                     )
+                    {
+                        SizeBytes = long.TryParse(m.Str("size", "file_size", "fileSize"), out var bytes)
+                            && bytes > 0 ? bytes : null
+                    }
                 );
             }
             return result;

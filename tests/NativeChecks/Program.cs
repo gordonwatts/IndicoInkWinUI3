@@ -149,11 +149,13 @@ internal static class Program
         var again = await slides.Fetch(b, mat, default);
         if (fetch.Requests != 1 || again != file)
             throw new Exception("Offline cache miss.");
-        var batch = new DownloadBatch(new(uri, "Workshop", "", "UTC", [
+        await DownloadScopeChecks.Run(db, uri, talk, mat);
+        var workshop = new Conference(uri, "Workshop", "", "UTC", [
             talk,
             talk with { Id = "2", Materials = [mat, mat with { Url = uri + "/two.pdf" }] },
             talk with { Id = "3", Archived = true },
-        ]));
+        ]);
+        var batch = DownloadBatch.Choices(workshop, workshop.Talks, talk.Day, workshop.Talks, db.AvailableOffline)[0];
         var failed = await batch.Attempt(job => job.Talk.Id == talk.Id
             ? slides.Fetch(b, job.Deck, default)
             : Task.FromException(new IOException("Offline")), _ => { }, default);

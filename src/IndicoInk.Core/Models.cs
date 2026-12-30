@@ -43,6 +43,9 @@ public sealed record Talk(
 
 public sealed record Material(string Title, string Url, string Mime = "", bool Archived = false)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? SizeBytes { get; init; }
+
     public bool IsGoogle => Links.GoogleExport(Url) != null;
     public bool IsPowerPoint =>
         Mime.Contains("presentation", StringComparison.OrdinalIgnoreCase)

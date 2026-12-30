@@ -410,6 +410,9 @@ public sealed partial class MainWindow
             };
             results.Content = schedule;
         }
+        Task Bulk(CancellationToken ct) => DownloadTalks(ev, displayTalks,
+            AgendaQuery.Select(displayTalks, name, day, agendaFilter, query, bookmarks, counts.Keys), ct);
+
         var top = Column();
         if (name == "Agenda")
         {
@@ -712,15 +715,35 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task Bulk(CancellationToken ct)
+    private async Task DownloadTalks(Conference ev, List<Talk> displayTalks, List<Talk> displayed, CancellationToken ct)
     {
-        var ev = conference!;
-        var batch = new DownloadBatch(ev);
         var version = navigationVersion;
+        var choices = DownloadBatch.Choices(ev, displayTalks, day, displayed, Db.AvailableOffline);
+        var scope = new ComboBox
+        {
+            Header = "Presentations",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = new[] { "Entire conference", "Current day", "Currently displayed talks" }
+                .Select((name, i) => $"{name} ({choices[i].Total})").ToArray(),
+            SelectedIndex = agendaFilter == "All" ? 0 : 2,
+        };
+        var summaryText = Label(choices[scope.SelectedIndex].Summary);
+        scope.SelectionChanged += (_, _) =>
+        {
+            if (scope.SelectedIndex >= 0) summaryText.Text = choices[scope.SelectedIndex].Summary;
+        };
+        if (!await Dialog("Download talks", Column(scope, summaryText), "Download") || scope.SelectedIndex < 0)
+            return;
+        var batch = choices[scope.SelectedIndex];
         while (version == navigationVersion)
         {
-            var failures = await batch.Attempt(job => WithKey(() =>
-                Decks.Fetch(new(ev.Url, job.Talk.Id, job.Deck.Url), job.Deck, ct)), Report, ct);
+            var failures = await batch.Attempt(async job =>
+            {
+                var book = new Book(ev.Url, job.Talk.Id, job.Deck.Url);
+                await WithKey(() => Decks.Fetch(book, job.Deck, ct));
+                if (!Db.AvailableOffline(book))
+                    throw new IOException("The cached PDF cannot be read. Update the slides from talk details.");
+            }, Report, ct);
             if (version != navigationVersion) return;
             if (failures.Count == 0)
             {
