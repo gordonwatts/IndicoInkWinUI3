@@ -5,6 +5,7 @@
 </PropertyGroup>
 <ItemGroup>
 <PackageReference Include="PdfPig" Version="0.1.16" />
+<Compile Include="../../src/IndicoInk/ReaderSearch.cs" Link="ReaderSearch.cs"/>
 <PackageReference Include="Tomlyn" Version="2.11.6" />
 <Compile Include="../../src/IndicoInk/McpRegistration.cs" Link="McpRegistration.cs"/>
 <ProjectReference Include="../../src/IndicoInk.Core/IndicoInk.Core.csproj"/>

@@ -214,6 +214,11 @@ public sealed partial class MainWindow : Window
         AddKey(VirtualKey.A, VirtualKeyModifiers.Menu, () => Show("Agenda"));
         AddKey(VirtualKey.F, VirtualKeyModifiers.Control, () =>
         {
+            if (viewer is { } paper) Run(paper.Find, "Reading local text…");
+            else if (conference != null) Show("Search");
+        });
+        AddKey(VirtualKey.F, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () =>
+        {
             if (conference != null) Show("Search");
         });
         AddKey(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullscreen);
