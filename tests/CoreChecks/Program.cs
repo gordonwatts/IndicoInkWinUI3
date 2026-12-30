@@ -176,6 +176,7 @@ var longName = ExportName.Markdown("Conference", "", string.Concat(Enumerable.Re
 Check(longName.Length <= 200 && longName.EndsWith("... notes.md") &&
     Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(longName)) == longName, "Unicode-safe export filename length");
 var url = Links.Event("https://indico.example/event/271/timetable/?foo=bar")!;
+await IndicoTokenChecks.Run(url, Check);
 Check(url.AbsoluteUri == "https://indico.example/event/271", "canonical event identity");
 var json = """
 {"results":[{"id":"271","title":"Computing","timezone":"Europe/Zurich","sessions":[{"title":"Morning","room":"Hall A","contributions":[{"id":"1","title":"Tracking","startDate":{"date":"2026-07-08","time":"10:30:00"},"folders":[{"attachments":[{"title":"Slides","url":"/files/main.pdf"}]}],"subContributions":[{"_type":"SubContribution","id":"1","db_id":73,"title":"Discussion"}]}]}]}]}
