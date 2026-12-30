@@ -30,6 +30,8 @@ public sealed partial class MainWindow
     private int syncFailures;
     private bool syncClosing;
     private bool folderLarge;
+    private Button? upgradeSyncButton;
+    private bool upgradeSyncRequired;
     private sealed record SyncActivity(DateTimeOffset? Published = null, DateTimeOffset? Checked = null,
         DateTimeOffset? Received = null);
 
@@ -51,7 +53,15 @@ public sealed partial class MainWindow
                 return Task.CompletedTask;
             })));
             if (!connection.Paused)
+            {
                 actions.Children.Add(Btn("Check now", CheckFolderNow));
+                upgradeSyncButton = Btn("Upgrade sync library…", () => Run(async ct =>
+                {
+                    if (await ConfirmSyncUpgrade(connection.Folder, connection.Workspace, ct))
+                        CheckFolderNow();
+                }, "Upgrading sync library…"));
+                actions.Children.Add(upgradeSyncButton);
+            }
         }
         UpdateSyncCaption();
         return Surface(Column(Label("Folder sync", 20),
@@ -70,18 +80,38 @@ public sealed partial class MainWindow
         await ConnectFolder(folder, ct);
     }
 
+    private async Task<bool> ConfirmSyncUpgrade(string path, Guid workspace, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!await Dialog("Upgrade this shared library?",
+                Label($"{path}\n\nThis changes the shared sync format from version 1 to version {FolderSync.CurrentVersion} "
+                    + "for notebook slide references and shared deletions. It keeps the library ID, history and pending edits. "
+                    + "Older apps will stop syncing when they receive the upgrade. You can’t undo it in IndicoInk.\n\n"
+                    + "Finish syncing and update IndicoInk on every device first. Upgrade once, then wait for "
+                    + "your cloud provider to deliver workspace.json before resuming other devices."),
+                "Upgrade library"))
+            return false;
+        ct.ThrowIfCancellationRequested();
+        var result = await ExchangeFolder(new(path, workspace, Pairing: PairingMode.Upgrade), ct);
+        if (result.Error != null)
+            throw new IOException(result.Error);
+        return true;
+    }
+
     private async Task ConnectFolder(Windows.Storage.StorageFolder folder, CancellationToken ct)
     {
         FolderSync.CheckLocation(Db.Folder, folder.Path);
         var current = Db.SyncConnection;
         var preview = await ExchangeFolder(new(folder.Path, current?.Workspace, Pairing: PairingMode.Preview), ct);
-        if (preview.Error != null)
+        if (preview.Error != null && !preview.UpgradeRequired)
             throw new IOException(preview.Error);
         var create = preview.Workspace == Guid.Empty;
         var totals = await OnSyncDatabase(db => db.SyncPreview(), ct);
         var details = Column(
             Label(folder.Path),
-            Label(create ? "This folder is empty. IndicoInk will create a shared library here."
+            Label(preview.UpgradeRequired
+                ? "This version 1 library needs an upgrade before merging with your local notes and agendas. You’ll review that change next."
+                : create ? "This folder is empty. IndicoInk will create a shared library here."
                 : "Changes from this shared library will merge with your local notes and agendas."),
             Label($"All local conferences will sync, including any hidden on this device. "
                 + $"Agendas: {totals.Agendas}   Bookmarks: {totals.Bookmarks}   Annotated pages: {totals.Pages}"),
@@ -94,6 +124,8 @@ public sealed partial class MainWindow
                 details, create ? "Create and sync" : "Join and sync"))
             return;
         ct.ThrowIfCancellationRequested();
+        if (preview.UpgradeRequired && !await ConfirmSyncUpgrade(folder.Path, preview.Workspace, ct))
+            return;
         var result = await ExchangeFolder(create
             ? new(folder.Path, null, Pairing: PairingMode.Create)
             : new(folder.Path, preview.Workspace), ct);
@@ -138,17 +170,27 @@ public sealed partial class MainWindow
         var pending = 0;
         var eventUrl = conference?.Url;
         Conference? currentConference = null;
+        var needsUpgrade = false;
+        void RequireCompatible(FolderResult result)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (result.IncompatibleVersion != null || result.Workspace != connection.Workspace)
+            {
+                needsUpgrade = result.UpgradeRequired;
+                throw new IOException(result.Error ?? "The sync library changed. Locate the original folder.");
+            }
+        }
         try
         {
             if (syncError == null) UpdateSyncCaption();
             var outbox = await OnSyncDatabase(db => db.SyncOutbox(8), ct);
             foreach (var file in outbox)
                 knownSyncFiles.TryAdd(file.Id, 0);
-            if (scan || outbox.Count != 0)
+            if (scan || outbox.Count != 0 || waitingToApply)
             {
                 var result = await ExchangeFolder(new(connection.Folder, connection.Workspace,
                     Publish: [.. outbox], List: scan), ct);
-                ct.ThrowIfCancellationRequested();
+                RequireCompatible(result);
                 var seen = await OnSyncDatabase(db =>
                 {
                     foreach (var id in result.Published)
@@ -178,7 +220,7 @@ public sealed partial class MainWindow
                 {
                     lastReadSyncFile = read[^1].Id;
                     var batch = await ExchangeFolder(new(connection.Folder, connection.Workspace, Read: read), ct);
-                    ct.ThrowIfCancellationRequested();
+                    RequireCompatible(batch);
                     error ??= batch.Error;
                     if (CanApplySync)
                     {
@@ -238,7 +280,7 @@ public sealed partial class MainWindow
                 {
                     var result = await ExchangeFolder(new(connection.Folder, connection.Workspace,
                         Retire: [.. retired]), ct);
-                    ct.ThrowIfCancellationRequested();
+                    RequireCompatible(result);
                     error = result.Error;
                     if (error == null)
                     {
@@ -272,6 +314,7 @@ public sealed partial class MainWindow
             syncAttempt = null;
             if (!syncClosing && !ct.IsCancellationRequested)
             {
+                upgradeSyncRequired = needsUpgrade;
                 SetSyncError(error);
                 if (error != null)
                 {
@@ -315,6 +358,9 @@ public sealed partial class MainWindow
             return;
         var connection = Db.SyncConnection;
         var times = Db.Setting<SyncActivity>("syncActivity") ?? new();
+        if (upgradeSyncButton != null)
+            upgradeSyncButton.Visibility = upgradeSyncRequired && syncError != null
+                ? Visibility.Visible : Visibility.Collapsed;
         var text = new List<string>();
         if (connection == null)
             text.Add("Your edits are saved on this device.");

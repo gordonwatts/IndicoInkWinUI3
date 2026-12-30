@@ -179,6 +179,7 @@ internal static class SyncChecks
     internal static async Task Run(Conference conference, Book source, Action<bool, string> check)
     {
         SyncBatchChecks.Run(check);
+        await SyncVersionChecks.Run(conference, source, check);
         await DeletionChecks.Run(conference, source, check);
         var root = Directory.CreateTempSubdirectory("IndicoInk-sync-").FullName;
         try

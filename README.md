@@ -43,6 +43,18 @@ A refresh preserves annotated material that disappeared upstream. **Materials an
 
 ## Sync between Windows computers
 
+### Upgrading an existing shared library
+
+Folder format 2 supports per-note slide references and shared deletions. New libraries use version 2. A version 1 library stays intact until someone confirms the upgrade. Local work is still available and unpublished edits stay queued.
+
+1. Finish syncing on every device before upgrading. Wait for the cloud provider to finish, close IndicoInk everywhere and update every installation. Leave the other devices closed.
+2. On one updated computer, open **Settings → Folder sync**. If paused, resume sync. Choose **Check now**, then **Upgrade sync library…** and confirm. Joining a version 1 folder also prompts for a separate upgrade confirmation. Cancel leaves the folder unchanged.
+3. Wait for OneDrive or Dropbox to deliver the updated `workspace.json` and finish syncing on the other computers before reopening IndicoInk there. Use **Check now** if necessary. The upgrade replaces only the manifest, preserving the library ID and existing change files.
+
+An older app rejects the new version once it sees the updated manifest. It may report a different library or format and cannot detect an upgrade that the cloud provider has not delivered yet. Keep those devices closed until updated. If the library version is newer than your app supports, update the app and retry. Do not edit or replace the manifest by hand.
+
+### Setting up sync
+
 1. On the first computer, open **Settings → Folder sync → Choose sync folder** and select a dedicated empty folder inside OneDrive or Dropbox. Review the path, local content totals and sharing details, then choose **Create and sync**. Cancel leaves the folder untouched.
 2. Wait for the provider to deliver the folder and its `workspace.json` to the second computer. Choose that folder in the second app and confirm **Join and sync**. Each app keeps its own data folder and opens its local library while the shared folder is unavailable.
 3. Use **Check now** to check the folder and **Pause sync** to keep edits queued locally. If the folder moves, **Locate sync folder** accepts its existing library ID at the new path. In OneDrive, **Always keep on this device** makes the selected folder available offline.
