@@ -438,7 +438,10 @@ public sealed partial class MainWindow : Window
         object content,
         string accept,
         string dismiss = "Cancel"
-    )
+    ) => await ShowChoice(heading, content, accept, dismiss) == ContentDialogResult.Primary;
+
+    private async Task<ContentDialogResult> ShowChoice(
+        string heading, object content, string accept, string dismiss, string alternative = "")
     {
         await dialogs.WaitAsync();
         try
@@ -449,10 +452,11 @@ public sealed partial class MainWindow : Window
                 Title = heading,
                 Content = content,
                 PrimaryButtonText = accept,
+                SecondaryButtonText = alternative,
                 CloseButtonText = dismiss,
                 DefaultButton = ContentDialogButton.Close,
             };
-            return await d.ShowAsync() == ContentDialogResult.Primary;
+            return await d.ShowAsync();
         }
         finally
         {
@@ -814,23 +818,11 @@ public sealed partial class MainWindow : Window
             Report("Fetching agenda from " + url.Host + "…");
             if (eventUrl != null && saved?.Web != true)
             {
-                try
-                {
-                    next = await WithKey(() => Net.Event(eventUrl, ct));
-                }
-                catch (Exception e)
-                    when (e is System.Text.Json.JsonException or InvalidDataException
-                        || e
-                            is HttpRequestException
-                            {
-                                StatusCode: System.Net.HttpStatusCode.NotFound
-                                    or System.Net.HttpStatusCode.BadRequest
-                                    or System.Net.HttpStatusCode.MethodNotAllowed
-                            }
-                    )
-                {
-                    next = await Extract(url, saved, ct);
-                }
+                next = await IndicoImport.Load(
+                    () => WithKey(() => Net.Event(eventUrl, ct)),
+                    ChooseIndicoFallback,
+                    () => Extract(url, saved, ct),
+                    ct);
             }
             else
                 next = await Extract(url, saved, ct);
@@ -882,6 +874,21 @@ public sealed partial class MainWindow : Window
         }
         Show("Agenda");
 
+    }
+
+    private async Task<IndicoFailureChoice> ChooseIndicoFallback(string reason)
+    {
+        var content = Column(
+            Label("The conference server didn’t return a usable agenda."),
+            Label("Reason — " + reason),
+            Label("Retry, cancel to check the address, or use AI to extract the agenda from the conference webpage."));
+        var result = await ShowChoice("Couldn’t read this Indico agenda", content, "Retry", "Cancel", "Try using AI…");
+        return result switch
+        {
+            ContentDialogResult.Primary => IndicoFailureChoice.Retry,
+            ContentDialogResult.Secondary => IndicoFailureChoice.TryAI,
+            _ => IndicoFailureChoice.Cancel,
+        };
     }
 
     private async Task<Conference> Extract(Uri url, Conference? old, CancellationToken ct)
