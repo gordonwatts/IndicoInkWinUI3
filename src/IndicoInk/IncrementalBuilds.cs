@@ -44,8 +44,7 @@ internal sealed partial class Workspace
         var filter = Filter;
         if (filter.Select(current) is int selected && selected != current)
         {
-            // Moving because a slide disappeared is not a new notebook link.
-            SetCurrent(selected, saveLink: false);
+            SetCurrent(selected);
             selectedSlide = selected;
             fraction = restored && preservePosition ? 0 : null;
         }

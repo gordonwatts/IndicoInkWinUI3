@@ -1079,6 +1079,12 @@ try {
     (Find-Control 'Pen').SetFocus()
     $null=Find-Control 'Native notebook acceptance'
     $null=Find-Control 'Page 2 / 3'
+    Invoke-Control 'Previous reference slide'
+    $null=Find-Control 'Reference 1 / 3'
+    Invoke-Control 'Slide 2 on notebook page 2'
+    $null=Find-Control 'Reference 2 / 3'
+    Invoke-Control 'Previous reference slide'
+    $null=Find-Control 'Reference 1 / 3'
     Close-TestWindow
     Open-TestWindow
     Open-Deck

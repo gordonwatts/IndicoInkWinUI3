@@ -202,6 +202,7 @@ if (args is ["--sync-app", var appPath])
 }
 await SyncChecks.Run(ev, book, Check);
 await ReaderWriteChecks.Run(ev, book, Check);
+NotebookTagChecks.Run(ev, book, Check);
 try
 {
     using (var lib = new Library(dir))

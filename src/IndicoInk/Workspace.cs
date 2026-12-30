@@ -21,7 +21,9 @@ internal sealed partial class Workspace : IDisposable
     private readonly string? path;
     private readonly int? referenceStart;
     private Workspace? referenceEditor;
-    private Action<int, bool>? pageChanged;
+    private Action? pageChanged;
+    internal readonly NotebookRuns Runs = new();
+    internal NotebookAnchor? RequestedTag { get; init; }
     private bool exactReferenceStart;
     private int? selectedSlide;
     private Action? syncPreferences;
@@ -91,8 +93,7 @@ internal sealed partial class Workspace : IDisposable
         restored,
         positionUpdate;
     private bool saveAfterScroll;
-    private int current = 1,
-        reference = 1;
+    private int current = 1;
     private readonly ViewState saved;
     internal FrameworkElement Root { get; private set; } = null!;
     internal string Tool { get; private set; } = "Pen";
@@ -727,12 +728,12 @@ internal sealed partial class Workspace : IDisposable
         }
         var item = new SlidePage(this, number, ratio);
         pages.Add(item);
-        roll.Children.Add(item.Frame);
+        roll.Children.Add(item.Surface);
     }
 
     private void SizePages()
     {
-        var w = Math.Max(1, scroll.ActualWidth);
+        var w = Math.Max(1, scroll.ActualWidth - (Book.IsNotebook ? SlidePage.MarginWidth : 0));
         double? anchor = restored && pages.Count > 0 && pages[0].Frame.Width != w
             && scroll.VerticalOffset > 0 ? PageFraction() : null;
         if (toolbarSlot != null) toolbarSlot.Width = w;
@@ -1116,13 +1117,13 @@ internal sealed partial class Workspace : IDisposable
         finally { syncingNavigator = false; }
     }
 
-    private void SetCurrent(int page, bool saveLink = true)
+    private void SetCurrent(int page)
     {
         if (current == page) return;
         current = page;
         SyncNavigator();
-        followReference?.Invoke(page);
-        pageChanged?.Invoke(page, saveLink);
+        if (restored) followReference?.Invoke(page);
+        pageChanged?.Invoke();
     }
 
     private async void History(bool redo)
@@ -1166,8 +1167,6 @@ internal sealed partial class Workspace : IDisposable
             AddBlankPage();
             Save();
         }
-        if (Book.IsNotebook && reference > 0 && changed && annotated.Contains(page))
-            SaveSlideReference(page, reference, onlyMissing: true);
     }
 
     private void ListPages() => pageList.ItemsSource = pages
@@ -1201,14 +1200,21 @@ internal sealed partial class Workspace : IDisposable
 
     private Material? Preferred() => Host.DefaultDeck(Talk);
 
-    private void SaveSlideReference(int page, int slide, bool onlyMissing = false)
+    internal SlideReference? DisplayedSlide =>
+        referenceEditor is { Empty: false, restored: true, Root.Visibility: Visibility.Visible,
+            Book: { Version: { } version } deck } editor
+            ? new(deck.Deck, version, editor.current) : null;
+
+    internal void FollowTag(NotebookAnchor anchor)
     {
-        if (referenceEditor is { Empty: false, Book: { Version: { } version } deck } && annotated.Contains(page))
-            Host.Writes.Enqueue(db =>
-            {
-                if (!onlyMissing || db.SlideLink(Id, page) == null)
-                    db.SetSlideLink(Id, page, new(deck.Deck, version, slide));
-            });
+        if (anchor.Slide is not int slide) return;
+        if (referenceEditor is { } editor && (anchor.Source is not { } source
+            || source.Deck == editor.Book.Deck && source.Version == editor.Book.Version))
+        {
+            editor.Root.Visibility = Visibility.Visible;
+            editor.OpenReference(slide);
+        }
+        else Host.SwitchWorkspace(Talk, null, anchor);
     }
 
     // A wrapped toolbar can otherwise take the entire pane when the touch
@@ -1227,12 +1233,14 @@ internal sealed partial class Workspace : IDisposable
         var notes = Sections(commands, scroll);
         ReservePaper(notes, commands);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(notes, "Talk notebook");
-        var exact = Host.Db.SlideLink(Id, saved.Page);
+        NotebookAnchor? FirstTag(int page) => NotebookTag.Groups(
+            Host.Db.NotebookMarks(Id, page)).FirstOrDefault()?.Anchor;
+        var initial = RequestedTag ?? FirstTag(saved.Page);
+        var exact = initial?.Source;
         var m = exact == null ? Preferred() : Talk.Materials.FirstOrDefault(m => m.Url == exact.Deck)
             ?? new Material("Reference slides", exact.Deck);
         if (m == null)
         {
-            reference = 0;
             return notes;
         }
         notebookTools.Children.Insert(0, Label("Notebook", 16));
@@ -1248,38 +1256,32 @@ internal sealed partial class Workspace : IDisposable
         }
         if (opened == null)
         {
-            reference = 0;
             var repair = File.Exists(cached);
             var download = Tools(Label(repair ? "Reference PDF unreadable. Your notebook is available." : "Reference PDF unavailable."),
                 Btn(repair ? "Download reference again" : exact == null ? "Load reference slides" : "Download original reference slides",
-                    () => Host.LoadReference(this, m, b.Version, repair)));
+                    () => Host.LoadReference(this, m, b.Version, repair, initial)));
             followReference = page =>
             {
-                var link = Host.Db.SlideLink(Id, page);
+                var link = FirstTag(page)?.Source;
                 var different = link != null && (link.Deck != b.Deck || link.Version != b.Version);
                 openReference.Visibility = different ? Visibility.Visible : Visibility.Collapsed;
                 download.Visibility = different ? Visibility.Collapsed : Visibility.Visible;
             };
             return Sections(download, notes);
         }
-        var linked = exact?.Slide ?? Host.Db.Reference(Id, saved.Page);
-        reference = linked ?? Host.Db.View(Host.Db.Open(b)).Page;
+        var linked = initial?.Slide;
+        var reference = linked ?? Host.Db.View(Host.Db.Open(b)).Page;
         referenceEditor = new Workspace(Host, b, Talk, m, cached, reference) { exactReferenceStart = linked.HasValue };
         await referenceEditor.Initialize(opened);
-        reference = linked ?? referenceEditor.Filter.Select(Math.Clamp(reference, 1, referenceEditor.pages.Count)) ?? 1;
-        referenceEditor.pageChanged = (slide, saveLink) =>
-        {
-            reference = slide;
-            if (saveLink && restored && !disposed && openReference.Visibility == Visibility.Collapsed)
-                SaveSlideReference(current, slide);
-        };
+        referenceEditor.pageChanged = Runs.Break;
         followReference = page =>
         {
-            var link = Host.Db.SlideLink(Id, page);
+            var first = FirstTag(page);
+            var link = first?.Source;
             var different = link != null && (link.Deck != b.Deck || link.Version != b.Version);
             openReference.Visibility = different ? Visibility.Visible : Visibility.Collapsed;
             referenceEditor.Root.Visibility = different ? Visibility.Collapsed : Visibility.Visible;
-            if (!different && (link?.Slide ?? Host.Db.Reference(Id, page)) is int stored)
+            if (!different && first?.Slide is int stored)
                 referenceEditor.OpenReference(stored);
         };
         var grid = new Grid();
