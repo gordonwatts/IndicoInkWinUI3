@@ -18,6 +18,7 @@ internal static class Program
                 ppt = Path.Combine(temp, "fixture.pptx");
                 CreatePresentation(ppt);
             }
+            SyncIndicatorChecks.Run(temp);
             Run(temp, ppt).GetAwaiter().GetResult();
             return 0;
         }

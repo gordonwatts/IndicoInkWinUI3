@@ -11,14 +11,26 @@ public sealed partial class MainWindow
     // visit, without overlaying the paper or taking focus from the pen.
     private void SetSyncError(string? error)
     {
-        if (syncError == error) return;
         syncError = error;
+        UpdateSyncIndicator();
+    }
+
+    private SyncIndicator syncIndicator;
+    private TextBlock? pausedQueue;
+
+    private void UpdateSyncIndicator()
+    {
+        var indicator = SyncIndicator.Read(Db, syncConnection, syncError);
+        if (syncIndicator == indicator) return;
+        syncIndicator = indicator;
         var settings = destinations["Settings"];
-        settings.InfoBadge = error == null ? null : new InfoBadge
+        settings.InfoBadge = !indicator.Warning && indicator.PausedCount == null ? null : new InfoBadge
         {
-            IconSource = new SymbolIconSource { Symbol = Symbol.Important },
+            IconSource = new SymbolIconSource { Symbol = indicator.Warning ? Symbol.Important : Symbol.Pause },
         };
-        Named(settings, error == null ? "Settings" : "Settings · Folder sync needs attention");
+        Named(settings, indicator.SettingsName);
+        if (pausedQueue != null)
+            pausedQueue.Text = indicator.Caption;
     }
 
     private CancellationTokenSource? syncAttempt;
@@ -41,8 +53,18 @@ public sealed partial class MainWindow
             syncCaption, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         var actions = Tools(Btn(connection == null ? "Choose sync folder" : "Locate sync folder",
             () => Run(PairFolder, "Connecting sync folder…")));
+        pausedQueue = null;
         if (connection != null)
         {
+            if (connection.Paused)
+            {
+                UpdateSyncIndicator();
+                var queue = pausedQueue = Label(syncIndicator.Caption);
+                actions.Children.Add(queue);
+                // Reveal the count and Resume command even below long status messages.
+                queue.Loaded += (_, _) => queue.StartBringIntoView(
+                    new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false });
+            }
             actions.Children.Add(Btn(connection.Paused ? "Resume sync" : "Pause sync", () => Run(_ =>
             {
                 Db.Setting("folderSync", connection with { Paused = !connection.Paused });
@@ -285,11 +307,13 @@ public sealed partial class MainWindow
             text.Add("Your edits are saved on this device.");
         else
         {
-            var pending = Db.PendingSync;
-            text.Add(connection.Paused ? "Paused. New edits are saved locally and queued."
-                : syncAttempt != null ? "Checking shared folder…"
-                : pending > 0 ? $"{pending} local changes waiting to publish."
-                : "Local changes are saved.");
+            if (!connection.Paused)
+            {
+                var pending = Db.PendingSync;
+                text.Add(syncAttempt != null ? "Checking shared folder…"
+                    : pending > 0 ? $"{pending} local changes waiting to publish."
+                    : "Local changes are saved.");
+            }
             if (Db.WaitingSync > 0)
                 text.Add("Some shared edits are waiting for their conference agenda.");
             var localOnly = Db.LocalOnlyChanges();
@@ -311,6 +335,7 @@ public sealed partial class MainWindow
                 text.Add($"Last change received from the folder {received.ToLocalTime():g}");
         }
         var caption = string.Join(Environment.NewLine, text);
+        syncCaption.Visibility = caption.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (syncCaption.Text != caption) syncCaption.Text = caption;
     }
 }

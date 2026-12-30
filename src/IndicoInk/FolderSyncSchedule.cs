@@ -165,7 +165,11 @@ public sealed partial class MainWindow
     private void ScheduleFolderSync()
     {
         if (!SyncEnabled)
+        {
+            if (!syncClosing && viewer == null && syncConnection?.Paused == true)
+                UpdateSyncIndicator();
             return;
+        }
         syncRequested = true;
         if (syncAttempt != null || syncTimer.IsEnabled)
             return;
