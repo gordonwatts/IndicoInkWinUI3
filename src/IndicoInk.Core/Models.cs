@@ -135,7 +135,16 @@ public sealed record Mark(
     public static string NewId() => Guid.NewGuid().ToString("N");
 }
 
-public record Edit(int Page, Mark? Before, Mark? After);
+public record Edit(int Page, Mark? Before, Mark? After)
+{
+    public static Edit? CommitText(int page, Mark? original, Mark draft, string text)
+    {
+        // A blank replacement is the same deletion as the trash button.
+        // A blank new draft has neither a before nor an after, so has no history.
+        var next = string.IsNullOrWhiteSpace(text) ? null : draft with { Text = text.ReplaceLineEndings("\n") };
+        return original == next ? null : new(page, original, next);
+    }
+}
 
 public record ViewState(
     int Page = 1,

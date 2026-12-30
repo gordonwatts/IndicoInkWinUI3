@@ -103,6 +103,23 @@ function Invoke-SavedNote([string]$name){
     }
     throw "Saved note button unavailable: $name"
 }
+function Send-EmptyEditKey($key){
+    Add-Type -AssemblyName System.Windows.Forms
+    [Microsoft.VisualBasic.Interaction]::AppActivate($proc.Id)
+    $editor=Find-Control 'Note text on page 1'
+    $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('')
+    $editor.SetFocus()
+    if([SmokePointer]::GetForegroundWindow() -ne $proc.MainWindowHandle -or !$editor.Current.HasKeyboardFocus){
+        throw 'The test note lost keyboard focus.'
+    }
+    [System.Windows.Forms.SendKeys]::SendWait($key)
+    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Note text on page 1')
+    for($i=0;$i -lt 50;$i++){
+        if(!$win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)){return}
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Note editor stayed open after $key."
+}
 function Invoke-Element($el){
     # Filter changes can temporarily disable paging until the next UI pass.
     for($i=0;$i -lt 25 -and !$el.Current.IsEnabled;$i++){Start-Sleep -Milliseconds 100}
@@ -947,6 +964,14 @@ try {
         $editor=Find-Control 'Note text on page 1'
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('   ')
         (Find-Control 'Pen').SetFocus()
+        $null=Find-Control 'Slide 1'
+        Invoke-Control 'Undo'
+        Invoke-SavedNote 'Native export acceptance'
+        Send-EmptyEditKey '{ESC}'
+        Invoke-SavedNote 'Native export acceptance'
+        Send-EmptyEditKey '{ENTER}'
+        $null=Find-Control 'Slide 1'
+        Invoke-Control 'Undo'
         Invoke-SavedNote 'Native export acceptance'
         $editor=Find-Control 'Note text on page 1'
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Edited note`r`nwith a second line")
@@ -1040,6 +1065,13 @@ try {
     $field=Find-Control 'Note text on page 1'
     $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('First notebook page')
     (Find-Control 'Pen').SetFocus()
+    $null=Find-Control 'Page 1 / 2'
+    Invoke-SavedNote 'First notebook page'
+    Send-EmptyEditKey '{ENTER}'
+    $savedNote=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'First notebook page')
+    if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$savedNote)){throw 'Cleared notebook note was restored.'}
+    Invoke-Control 'Undo'
+    $null=Find-Control 'First notebook page'
     $null=Find-Control 'Page 1 / 2'
     if($ReviewDirectory){
         # In dark mode compare with inline-text-edit. All three actions should
