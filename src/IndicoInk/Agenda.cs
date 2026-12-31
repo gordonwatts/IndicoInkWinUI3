@@ -11,40 +11,27 @@ public sealed partial class MainWindow
     private readonly Dictionary<(string Event, string Day), double> agendaOffsets = [];
     private readonly Dictionary<(string Event, string Section), (string Id, double Offset, double Top)> listPositions = [];
     private string? revealTalk;
-    private bool localTime;
+    private (string Event, string Id)? selectedAgendaTalk;
     private string agendaFilter = "All";
 
-    private Talk DisplayTime(Talk source, string zoneId)
-    {
-        if (!localTime || !TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out var zone))
-            return source;
-        string Convert(string value)
-        {
-            if (
-                !DateTime.TryParse(
-                    value,
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    out var time
-                ) || zone.IsInvalidTime(time)
-            )
-                return value;
-            return TimeZoneInfo
-                .ConvertTime(
-                    DateTime.SpecifyKind(time, DateTimeKind.Unspecified),
-                    zone,
-                    TimeZoneInfo.Local
-                )
-                .ToString("yyyy-MM-dd HH:mm:ss");
-        }
-        return source with { Start = Convert(source.Start), End = Convert(source.End) };
-    }
+    private Talk DisplayTime(Talk source, string zoneId) =>
+        new AgendaClock(zoneId, Prefs.LocalAgendaTime).Display(source);
 
     private FrameworkElement AgendaPage(string name)
     {
         var ev = conference!;
         var bookmarks = Db.Bookmarks(ev.Url);
         var counts = Db.Counts(ev.Url);
-        var displayTalks = ev.Talks.Select(t => DisplayTime(t, ev.Zone)).ToList();
+        var clock = new AgendaClock(ev.Zone, Prefs.LocalAgendaTime);
+        var zoneLabel = Caption(clock.Label);
+        var unavailable = new HashSet<string>();
+        Talk Project(Talk original)
+        {
+            var result = clock.Display(original, out var failed);
+            if (failed) unavailable.Add(original.Id);
+            return result;
+        }
+        var displayTalks = ev.Talks.Select(Project).ToList();
         var days = displayTalks.Select(t => t.Day).Distinct().Order().ToList();
         if (!days.Contains(day))
             day = days.FirstOrDefault() ?? "";
@@ -109,6 +96,7 @@ public sealed partial class MainWindow
             void Reveal(Talk t)
             {
                 day = t.Day;
+                selectedAgendaTalk = (ev.Url, t.Id);
                 revealTalk = t.Id;
                 agendaFilter = "All";
                 Show("Agenda");
@@ -141,6 +129,7 @@ public sealed partial class MainWindow
                 var lines = Column();
                 lines.Spacing = 2;
                 if (when.Trim().Length > 0) lines.Children.Add(Label(when, 16));
+                if (unavailable.Contains(t.Id)) lines.Children.Add(Caption(clock.FallbackLabel));
                 var heading = Label(t.Title, 15);
                 heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
                 lines.Children.Add(heading);
@@ -221,6 +210,8 @@ public sealed partial class MainWindow
                 g.RowDefinitions.Add(new() { Height = GridLength.Auto });
                 g.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
                 g.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                if (name == "Agenda")
+                    g.GotFocus += (_, _) => selectedAgendaTalk = (ev.Url, t.Id);
                 g.Children.Add(card);
                 Grid.SetColumn(actions, 1);
                 g.Children.Add(actions);
@@ -428,11 +419,22 @@ public sealed partial class MainWindow
             var zone = new ComboBox
             {
                 ItemsSource = new[] { "Event time", "Local time" },
-                SelectedIndex = localTime ? 1 : 0,
+                SelectedIndex = clock.UsesLocal ? 1 : 0,
             };
             zone.SelectionChanged += (_, _) =>
             {
-                localTime = zone.SelectedIndex == 1;
+                if (zone.SelectedIndex < 0 || !clock.CanConvert) return;
+                Prefs = Prefs with { LocalAgendaTime = zone.SelectedIndex == 1 };
+                SavePrefs();
+                var visible = AgendaQuery.Select(displayTalks, name, day, agendaFilter, query, bookmarks, counts.Keys);
+                var id = selectedAgendaTalk is { } selection && selection.Event == ev.Url
+                    && visible.Any(t => t.Id == selection.Id) ? selection.Id : visible.FirstOrDefault()?.Id;
+                var nextClock = new AgendaClock(ev.Zone, Prefs.LocalAgendaTime);
+                if (nextClock.Follow(ev.Talks, id) is { } target)
+                {
+                    day = target.Day;
+                    revealTalk = target.Id;
+                }
                 Show("Agenda");
             };
             var filter = new ComboBox
@@ -446,7 +448,7 @@ public sealed partial class MainWindow
                 Populate();
             };
             Named(zone, "Time zone");
-            zone.IsEnabled = TimeZoneInfo.TryFindSystemTimeZoneById(ev.Zone, out _);
+            zone.IsEnabled = clock.CanConvert;
             Named(filter, "Agenda filter");
             Named(dates, "Conference day");
             var previous = IconButton(Symbol.Back, "Previous day", () => dates.SelectedIndex--);
@@ -479,7 +481,7 @@ public sealed partial class MainWindow
             source.Content = "Event actions  ▾";
             top.Spacing = 5;
             top.Children.Add(Caption(string.Join("  ·  ", new[] { AgendaSource.Indicator(ev), ev.Dates,
-                localTime ? TimeZoneInfo.Local.StandardName : ev.Zone }.Where(v => v.Length > 0))));
+                clock.Label }.Where(v => v.Length > 0))));
             // Reserve both arrows before measuring the potentially long annotated date.
             var dayPicker = new Grid { ColumnSpacing = 8 };
             dayPicker.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -507,6 +509,7 @@ public sealed partial class MainWindow
         }
         else
             top.Children.Add(Btn("Export event notes…", () => Run(ct => Export(null, ct))));
+        if (name != "Agenda") top.Children.Add(zoneLabel);
         Populate();
         refreshSyncedPage = () =>
         {
@@ -521,7 +524,10 @@ public sealed partial class MainWindow
             title.Text = name + " · " + ev.Title;
             bookmarks = Db.Bookmarks(ev.Url);
             counts = Db.Counts(ev.Url);
-            displayTalks = ev.Talks.Select(t => DisplayTime(t, ev.Zone)).ToList();
+            clock = new AgendaClock(ev.Zone, Prefs.LocalAgendaTime);
+            zoneLabel.Text = clock.Label;
+            unavailable.Clear();
+            displayTalks = ev.Talks.Select(Project).ToList();
             Populate((results.Content as ScrollViewer)?.VerticalOffset ?? 0);
         };
         return Sections(top, results);
@@ -599,13 +605,16 @@ public sealed partial class MainWindow
         talk = t;
         title.Text = t.Title;
         var ev = conference!;
+        selectedAgendaTalk = (ev.Url, t.Id);
+        var clock = new AgendaClock(ev.Zone, Prefs.LocalAgendaTime);
+        var shown = clock.Display(ev.Talks.FirstOrDefault(item => item.Id == t.Id) ?? t, out var failed);
         var marked = Db.Bookmarks(ev.Url).Contains(t.Id);
         var panel = Column(
             Btn("‹ Back to " + section, () => Show(section)),
             Label(
                 string.Join(
                     "   ·   ",
-                    new[] { t.Start, t.Session, t.Room, t.Speaker }.Where(s => s.Length > 0)
+                    new[] { shown.Start, failed ? clock.FallbackLabel : clock.Label, t.Session, t.Room, t.Speaker }.Where(s => s.Length > 0)
                 ),
                 16
             ),
@@ -897,6 +906,7 @@ public sealed partial class MainWindow
         viewer?.Dispose();
         viewer = next;
         talk = t;
+        selectedAgendaTalk = (conference!.Url, t.Id);
         reader.Children.Clear();
         reader.Children.Add(next.Root);
         nav.Visibility = Visibility.Collapsed;

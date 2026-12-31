@@ -198,6 +198,7 @@ public record Preferences
         };
 
     public bool AnnotatedOnly { get; init; }
+    public bool LocalAgendaTime { get; init; }
     public bool NotebookListAnnotatedOnly { get; init; }
     public string Endpoint { get; init; } = "https://api.openai.com/v1";
     public string Model { get; init; } = "gpt-5.6-sol";
