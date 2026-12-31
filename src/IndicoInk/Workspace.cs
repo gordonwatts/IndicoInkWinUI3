@@ -98,8 +98,9 @@ internal sealed partial class Workspace : IDisposable
     private readonly ViewState saved;
     internal FrameworkElement Root { get; private set; } = null!;
     internal string Tool { get; private set; } = "Pen";
-    internal string Color => Host.Prefs.Colors[Host.Prefs.ColorIndex];
-    internal float Thickness => Host.Prefs.Thickness;
+    private PenSettings Pen => Host.Prefs.PenFor(Book);
+    internal string Color => Host.Prefs.Colors[Pen.ColorIndex];
+    internal float Thickness => Pen.Thickness;
 
     internal Workspace(MainWindow host, Book b, Talk talk, Material? m, string? path, int? referenceStart = null)
     {
@@ -145,11 +146,11 @@ internal sealed partial class Workspace : IDisposable
                     Data = new RectangleGeometry { Rect = new Windows.Foundation.Rect(0, 0, 16, 16) },
                     Foreground = new SolidColorBrush(InkColor(hex)),
                 },
-                IsChecked = i == Host.Prefs.ColorIndex,
+                IsChecked = i == Pen.ColorIndex,
             };
             choice.Click += (_, _) =>
             {
-                Host.Prefs = Host.Prefs with { ColorIndex = slot };
+                Host.Prefs = Host.Prefs.WithPen(Book, Pen with { ColorIndex = slot });
                 Host.SavePrefs();
             };
             palette.Items.Add(choice);
@@ -192,7 +193,7 @@ internal sealed partial class Workspace : IDisposable
         {
             if (double.IsFinite(e.NewValue) && (float)e.NewValue != Thickness)
             {
-                Host.Prefs = Host.Prefs with { Thickness = (float)e.NewValue };
+                Host.Prefs = Host.Prefs.WithPen(Book, Pen with { Thickness = (float)e.NewValue });
                 Host.SavePrefs();
             }
         };
@@ -206,7 +207,7 @@ internal sealed partial class Workspace : IDisposable
             customWidth.Value = Thickness;
             foreach (var (size, preset) in presets) preset.IsChecked = size == Thickness;
             for (int i = 0; i < palette.Items.Count; i++)
-                ((ToggleMenuFlyoutItem)palette.Items[i]).IsChecked = i == Host.Prefs.ColorIndex;
+                ((ToggleMenuFlyoutItem)palette.Items[i]).IsChecked = i == Pen.ColorIndex;
             bool filter = Book.IsNotebook ? Host.Prefs.NotebookListAnnotatedOnly : Host.Prefs.AnnotatedOnly;
             if (displayedFilter != filter)
             {
@@ -511,6 +512,8 @@ internal sealed partial class Workspace : IDisposable
         readerHeading = head;
         Root = layout;
         AttachEraserFeedback(layout);
+        if (IsReference)
+            layout.Loaded += (_, _) => ShowReferencePenHint(layout);
         // Pane-wide shortcuts stay active without creating a tooltip over the paper.
         Root.KeyboardAcceleratorPlacementMode = KeyboardAcceleratorPlacementMode.Hidden;
         scroll.SizeChanged += (_, _) =>
@@ -590,6 +593,28 @@ internal sealed partial class Workspace : IDisposable
         Key(VirtualKey.Left, 0, () => Step(-1));
         Key(VirtualKey.PageDown, 0, () => Step(1));
         Key(VirtualKey.PageUp, 0, () => Step(-1));
+    }
+
+    private async void ShowReferencePenHint(Grid layout)
+    {
+        if (disposed || Host.Prefs.ReferencePenHintShown) return;
+        var hint = new Border
+        {
+            Child = Caption("Marks you make on the slide also appear in the slide reader. Your notebook and slides remember separate pens."),
+            Style = UiStyle("ReaderToolsSurface"),
+            IsHitTestVisible = false,
+            Padding = new Thickness(12),
+            Margin = new Thickness(8),
+            MaxWidth = 420,
+            VerticalAlignment = VerticalAlignment.Bottom,
+            HorizontalAlignment = HorizontalAlignment.Center,
+        };
+        Grid.SetRow(hint, 1);
+        layout.Children.Add(hint);
+        Host.Prefs = Host.Prefs with { ReferencePenHintShown = true };
+        Host.SavePrefs();
+        await Task.Delay(TimeSpan.FromSeconds(8));
+        if (!disposed) layout.Children.Remove(hint);
     }
 
     internal bool IsReference => referenceStart.HasValue;
