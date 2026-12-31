@@ -4,7 +4,7 @@ using System.Text;
 namespace IndicoInk.Core;
 
 public sealed record ConferenceSummary(string Url, string Title, string Dates, long Opened,
-    int Annotated, int Cached, bool HideLocally);
+    int Annotated, int Available, int Presentations, bool HideLocally);
 
 public sealed record ConferenceActivity(string Url, string Title, string Dates,
     DateTimeOffset? LastOpened, DateTimeOffset? LastAnnotated, bool HasAnnotations);
@@ -161,5 +161,6 @@ public record Preferences
     public string Endpoint { get; init; } = "https://api.openai.com/v1";
     public string Model { get; init; } = "gpt-5.6-sol";
     public string Effort { get; init; } = "medium";
+    public string[] TrustedAgendaServices { get; init; } = [];
     public bool Logging { get; init; }
 }

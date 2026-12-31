@@ -41,6 +41,16 @@ internal sealed partial class Workspace
         // Capturing the fraction before reflow preserves partial slides at any zoom.
         var fraction = preservePosition && restored && scroll.VerticalOffset > 0
             ? PageFraction() : (double?)null;
+        // The empty roll has no usable scroll offset. Restore the last slide
+        // explicitly when clearing a filter that hid every page.
+        if (preservePosition && restored && !Empty && current > 1 &&
+            emptySlides.Visibility == Visibility.Visible)
+        {
+            selectedSlide = current;
+            // The scroll extent can still be zero until the next layout pass.
+            presentationAnchor = (current, 0);
+            fraction = 0;
+        }
         var filter = Filter;
         if (filter.Select(current) is int selected && selected != current)
         {

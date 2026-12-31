@@ -39,7 +39,9 @@ The portable app stores its library in `%LOCALAPPDATA%\IndicoInk.Native`. **Sett
 
 Previously imported conferences, cached slides and annotations remain in the native library. You can use them without the original Electron database or cache. The app keeps keys in the Windows user's credential store, separate from the database and backups.
 
-A refresh preserves annotated material that disappeared upstream. **Materials and details → Check for updated slides** compares the downloaded content with the cached PDF and asks before replacing an annotated version. Ordinary webpage agendas use a configurable Responses endpoint. The app asks before sending the agenda page and previous talk identifiers, titles and times for extraction.
+A refresh preserves annotated material that disappeared upstream. **Materials and details → Check for updated slides** compares the downloaded content with the cached PDF and asks before replacing an annotated version.
+
+Webpage agenda extraction sends the full source URL (including its query), page text and links to the configured AI service. Refreshes also send saved talk IDs, titles and start times for matching. Ink and typed notes stay out of these requests. By default, IndicoInk asks before each attempt, including retries. **Never ask again for this AI service** applies to every site and model using the same Responses endpoint on this device. To ask again for all services, use **Settings → Webpage agenda extraction → Restore AI confirmation prompts**.
 
 ## Sync between Windows computers
 

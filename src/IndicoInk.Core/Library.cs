@@ -143,14 +143,24 @@ public sealed partial class Library : IDisposable
             """,
             r => (Event: r.GetString(0), Pages: r.GetInt32(1))).ToDictionary(v => v.Event, v => v.Pages);
         var hiddenAction = SyncConnection != null;
-        return Events().Select(item =>
+        var cards = new List<ConferenceSummary>();
+        foreach (var item in Events())
         {
             ct.ThrowIfCancellationRequested();
-            var directory = Path.Combine(Folder, "decks", Links.Hash(item.Url));
-            var cached = Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.pdf").Count() : 0;
-            return new ConferenceSummary(item.Url, item.Title, item.Dates, item.Opened,
-                totals.GetValueOrDefault(item.Url), cached, hiddenAction);
-        }).ToList();
+            if (Get(item.Url) is not { } conference)
+                continue;
+            int available = 0, total = 0;
+            foreach (var (talk, deck) in conference.CurrentPresentations())
+            {
+                ct.ThrowIfCancellationRequested();
+                total++;
+                if (AvailableOffline(new(item.Url, talk.Id, deck.Url)))
+                    available++;
+            }
+            cards.Add(new ConferenceSummary(item.Url, item.Title, item.Dates, item.Opened,
+                totals.GetValueOrDefault(item.Url), available, total, hiddenAction));
+        }
+        return cards;
     }
 
     public Conference? Get(string url) =>
@@ -345,7 +355,7 @@ public sealed partial class Library : IDisposable
         return VersionPath(book, legacy ? null : book.Version);
     }
 
-    private string VersionPath(Book b, string? version)
+    private string VersionPath(Book b, string? version, bool migrate = true)
     {
         var folder = Path.Combine(Folder, "decks", Links.Hash(b.Event));
         var key = b.Talk + "\n" + b.Deck;
@@ -354,7 +364,11 @@ public sealed partial class Library : IDisposable
         var path = Path.Combine(folder, Links.Hash(key + "\n" + version) + ".pdf");
         var previous = Path.Combine(folder, Links.Hash(key) + "." + version + ".pdf");
         if (!File.Exists(path) && File.Exists(previous))
+        {
+            if (!migrate)
+                return previous;
             File.Move(previous, path);
+        }
         return path;
     }
 

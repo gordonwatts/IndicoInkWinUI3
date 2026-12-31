@@ -145,8 +145,28 @@ internal static class Program
         Console.WriteLine("PASS independent MCP user registrations, conflicts, invalid configs and removal.");
     }
 
+    private static void CheckDiagnosticLog(string temp)
+    {
+        using var db = new Library(Path.Combine(temp, "diagnostics"));
+        var path = Path.Combine(db.Folder, "indicoink.log");
+        var error = new InvalidOperationException("Private details");
+        DiagnosticLog.Record(db.Folder, false, error);
+        if (!Directory.Exists(db.Folder) || File.Exists(path))
+            throw new Exception("The library folder should exist without a log while logging is off.");
+
+        DiagnosticLog.Record(db.Folder, true, error);
+        var entry = File.ReadAllText(path);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(entry,
+                @"\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z InvalidOperationException\n\z"))
+            throw new Exception("Expected only the UTC timestamp and error type.");
+        DiagnosticLog.Record(db.Folder, false, error);
+        if (File.ReadAllText(path) != entry)
+            throw new Exception("Disabling logging should leave the existing file untouched.");
+    }
+
     private static async Task Run(string temp, string? ppt)
     {
+        CheckDiagnosticLog(temp);
         CheckMcpSettings(temp);
         await SaveChecks.Run(temp);
         foreach (int count in new[] { 2, 3 })

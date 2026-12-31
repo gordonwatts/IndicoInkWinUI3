@@ -495,11 +495,7 @@ public sealed partial class MainWindow : Window
                 retryAction = action;
                 retry.Visibility = Visibility.Visible;
             }
-            if (Prefs.Logging)
-                File.AppendAllText(
-                    Path.Combine(Db.Folder, "indicoink.log"),
-                    $"{DateTimeOffset.Now:u} {e.GetType().Name}\n"
-                );
+            DiagnosticLog.Record(Db.Folder, Prefs.Logging, e);
         }
         finally
         {
@@ -709,7 +705,8 @@ public sealed partial class MainWindow : Window
     private FrameworkElement BuildLibraryCard(ConferenceSummary item)
     {
         var annotated = item.Annotated;
-        var cached = item.Cached;
+        var offline = item.Presentations == 0 ? "No presentations"
+            : $"{item.Available} of {item.Presentations} {(item.Presentations == 1 ? "presentation" : "presentations")} available offline";
         var heading = Label(item.Title, 17);
         void Remove(bool everywhere) => Run(async ct =>
         {
@@ -732,7 +729,7 @@ public sealed partial class MainWindow : Window
         var panel = Column(heading,
             Caption(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, "Opened " + stamp }
                 .Where(v => v.Length > 0))),
-            Caption($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {cached} cached {(cached == 1 ? "deck" : "decks")}"));
+            Caption($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {offline}"));
         panel.Spacing = 4;
         panel.Margin = new Thickness(0, 0, 44, 0);
         var opening = new ProgressBar { Visibility = Visibility.Collapsed };
@@ -889,14 +886,25 @@ public sealed partial class MainWindow : Window
     {
         var prefs = Prefs;
         var key = Credentials.Read(WebAgenda.Key(prefs));
-        if (key == null)
-            throw new InvalidOperationException(
-                "Configure the agenda extraction endpoint and its API key in Settings to import a webpage."
-            );
-        return await WebAgenda.ConfirmImport(url, prefs, key, Net, old,
-            message => old == null
-                ? Dialog("Import webpage agenda?", message, "Import")
-                : Dialog("Refresh webpage agenda?", message, "Refresh"), ct);
+        return await WebAgenda.ConfirmImport(url, prefs, key, Net, old, async message =>
+        {
+            var remember = new CheckBox { Content = "Never ask again for this AI service", IsChecked = false };
+            var content = Scroll(Column(Label(message), remember,
+                Label("This applies to all sites, including refreshes. You can restore prompts in Settings.", 13)));
+            if (!await Dialog(old == null ? "Extract agenda using AI?" : "Refresh agenda using AI?",
+                content, "Send to AI"))
+                return AgendaConsent.Cancel;
+            return remember.IsChecked == true ? AgendaConsent.Always : AgendaConsent.Send;
+        }, service =>
+        {
+            Prefs = Prefs with { TrustedAgendaServices = [.. Prefs.TrustedAgendaServices.Append(service).Distinct()] };
+            SavePrefs();
+        }, ct, setup: new AgendaSetup(
+            explanation => Dialog("Use AI to read this agenda?", Scroll(Column(
+                Label("AI can turn the schedule on this webpage into an agenda. This requires an AI provider’s API key, not an Indico token."),
+                Label(explanation),
+                Caption("You’ll review the request before anything is sent."))), "Set up AI…"),
+            () => ConfigureAgendaAI(ct)));
     }
 
     private async Task<T> WithKey<T>(Func<Task<T>> action)

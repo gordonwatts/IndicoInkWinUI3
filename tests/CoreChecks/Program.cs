@@ -201,6 +201,7 @@ if (args is ["--sync-app", var appPath])
     return;
 }
 await SyncChecks.Run(ev, book, Check);
+await OfflineCoverageChecks.Run(ev, book, Check);
 await ReaderWriteChecks.Run(ev, book, Check);
 NotebookTagChecks.Run(ev, book, Check);
 try
