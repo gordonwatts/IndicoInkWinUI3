@@ -127,13 +127,15 @@ public sealed partial class Library : IDisposable
 
     private static T Parse<T>(string value) => JsonSerializer.Deserialize<T>(value)!;
 
-    public List<(string Url, string Title, string Dates, long Opened)> Events() =>
+    public List<(string Url, string Title, string Dates, long? Opened)> Events() =>
         Rows(
             """
-            SELECT url,json_extract(data,'$.Title'),json_extract(data,'$.Dates'),opened FROM events
-            WHERE url NOT IN (SELECT event FROM sync_hidden) ORDER BY opened DESC
+            SELECT e.url,json_extract(e.data,'$.Title'),json_extract(e.data,'$.Dates'),a.last_opened
+            FROM events e LEFT JOIN event_activity a ON a.event=e.url
+            WHERE e.url NOT IN (SELECT event FROM sync_hidden)
+            ORDER BY a.last_opened DESC, CASE WHEN a.last_opened IS NOT NULL THEN a.rowid END DESC, e.url
             """,
-            r => (r.GetString(0), r.GetString(1), r.GetString(2), r.GetInt64(3))
+            r => (r.GetString(0), r.GetString(1), r.GetString(2), r.IsDBNull(3) ? (long?)null : r.GetInt64(3))
         );
 
     public List<ConferenceSummary> Summaries(CancellationToken ct)
@@ -176,8 +178,10 @@ public sealed partial class Library : IDisposable
             """
             UPDATE events SET opened=$p1 WHERE url=$p0;
             DELETE FROM sync_hidden WHERE event=$p0;
-            INSERT INTO event_activity(event,last_opened) SELECT url,$p1 FROM events WHERE url=$p0
-            ON CONFLICT(event) DO UPDATE SET last_opened=excluded.last_opened;
+            -- A fresh rowid breaks ties between opens within the same millisecond.
+            INSERT OR REPLACE INTO event_activity(event,last_opened,last_annotated)
+            SELECT e.url,$p1,a.last_annotated FROM events e LEFT JOIN event_activity a ON a.event=e.url
+            WHERE e.url=$p0;
             """,
             url,
             DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()
@@ -197,7 +201,7 @@ public sealed partial class Library : IDisposable
                EXISTS(SELECT 1 FROM books b JOIN marks m ON m.book=b.id WHERE b.event=e.url)
         FROM events e LEFT JOIN event_activity a ON a.event=e.url
         WHERE e.url NOT IN (SELECT event FROM sync_hidden)
-        ORDER BY e.opened DESC,e.url
+        ORDER BY a.last_opened DESC, CASE WHEN a.last_opened IS NOT NULL THEN a.rowid END DESC, e.url
         """,
         r => new ConferenceActivity(r.GetString(0), r.GetString(1), r.GetString(2),
             r.IsDBNull(3) ? null : DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(3)),

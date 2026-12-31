@@ -206,6 +206,7 @@ if (args is ["--sync-app", var appPath])
     await SyncChecks.RunApp(Path.GetFullPath(appPath), ev, book, Check);
     return;
 }
+RecentConferenceChecks.Run(ev, Check);
 await SyncChecks.Run(ev, book, Check);
 await OfflineCoverageChecks.Run(ev, book, Check);
 await ReaderWriteChecks.Run(ev, book, Check);
