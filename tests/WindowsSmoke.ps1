@@ -176,6 +176,7 @@ function Export-TestTalk([switch]$Event,[switch]$Cancel) {
     $command=if($Event){'Export event notes…'}else{'Export talk notes…'}
     $saveDialog=[SmokePointer]::CheckSaveDialog($proc.Id,$name,$Cancel.IsPresent)
     Invoke-Control $command
+    if($Event){Invoke-Control 'Export'}
     $saveDialog.GetAwaiter().GetResult() | Out-Null
     $path=Join-Path $env:INDICOINK_NATIVE_DATA $name
     if($Cancel){
@@ -623,6 +624,12 @@ try {
         $talkMarkdown=Export-TestTalk
         if($talkMarkdown -match '### Note page'){throw 'An empty notebook was exported.'}
         Invoke-Control 'Back to agenda'
+        Invoke-Control 'Conference actions'
+        Invoke-Control 'Export event notes…'
+        $null=Find-Control 'Export' -Button
+        Invoke-Control 'Cancel'
+        Start-Sleep -Milliseconds 400
+        if(Test-Path (Join-Path $env:INDICOINK_NATIVE_DATA $eventFile)){throw 'Cancelled selection wrote an export.'}
         $conferenceMarkdown=Export-TestTalk -Event
         if ($talkMarkdown -notmatch '### Slide 1' -or $conferenceMarkdown -notmatch '### Slide 1'){throw 'Saved export missing annotation.'}
         Add-Type -AssemblyName System.Drawing.Common

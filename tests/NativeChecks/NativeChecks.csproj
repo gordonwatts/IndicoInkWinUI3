@@ -26,4 +26,7 @@
 <Compile Include="../../src/IndicoInk/DiagnosticLog.cs" Link="DiagnosticLog.cs"/>
 <Content Include="../Fixtures/multi-page.pdf" CopyToOutputDirectory="PreserveNewest" Link="multi-page.pdf"/>
 </ItemGroup>
+<ItemGroup>
+<Compile Include="../../src/IndicoInk/Export.cs" Link="Export.cs"/>
+</ItemGroup>
 </Project>
