@@ -88,7 +88,7 @@ public sealed partial class MainWindow : Window
         Writes = new(library.Folder, ScheduleFolderSync, ex =>
             Report("Edits are still in memory. Go back to retry saving before closing. " + ex.Message));
         Prefs = Db.Setting<Preferences>("preferences") ?? new();
-        Decks = new(Db, Net, VerifyPdf);
+        Decks = new(Db, Net, VerifyPdf) { Report = Report };
         Title = "IndicoInk";
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "indicoink.ico");
         if (File.Exists(icon))

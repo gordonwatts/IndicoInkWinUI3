@@ -189,6 +189,7 @@ internal static class Program
         var b = new Book(uri, talk.Id, mat.Url);
         ReaderSearchChecks.Run(Path.Combine(temp, "reader-search"));
         await CheckAccess(db, uri, data);
+        await GoogleSlidesChecks.Run(temp, data);
         var file = await slides.Fetch(b, mat, default);
         var doc = await Slides.Open(file);
         if (doc.PageCount != 3)
