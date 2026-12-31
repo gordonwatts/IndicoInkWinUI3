@@ -495,11 +495,7 @@ public sealed partial class MainWindow : Window
                 retryAction = action;
                 retry.Visibility = Visibility.Visible;
             }
-            if (Prefs.Logging)
-                File.AppendAllText(
-                    Path.Combine(Db.Folder, "indicoink.log"),
-                    $"{DateTimeOffset.Now:u} {e.GetType().Name}\n"
-                );
+            DiagnosticLog.Record(Db.Folder, Prefs.Logging, e);
         }
         finally
         {
