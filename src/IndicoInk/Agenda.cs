@@ -404,6 +404,7 @@ public sealed partial class MainWindow
                 if (reveal != null)
                     reveal.DispatcherQueue.TryEnqueue(() =>
                     {
+                        HighlightDestination(reveal);
                         reveal.Focus(FocusState.Programmatic);
                         reveal.StartBringIntoView(new BringIntoViewOptions { AnimationDesired = false });
                         revealTalk = null;
@@ -417,6 +418,8 @@ public sealed partial class MainWindow
             results.Content = schedule;
         }
         var top = Column();
+        if (name == "Agenda" && slideOrigins.Count > 0)
+            top.Children.Add(Btn("‹ Back to slide", ReturnToSlide));
         if (name == "Agenda")
         {
             var zone = new ComboBox
@@ -873,9 +876,13 @@ public sealed partial class MainWindow
 
     private string ReaderOrigin => section is "Search" or "Bookmarks" or "Annotated" ? section : "Agenda";
 
-    internal string ReaderBackLabel => "Back to " + ReaderOrigin.ToLowerInvariant();
+    internal string ReaderBackLabel => slideOrigins.Count > 0 ? "Back to slide" : "Back to " + ReaderOrigin.ToLowerInvariant();
 
-    internal void BackToAgenda() => Show(ReaderOrigin);
+    internal void BackToAgenda()
+    {
+        if (slideOrigins.Count > 0) ReturnToSlide();
+        else Show(ReaderOrigin);
+    }
 
     internal void SwitchWorkspace(Talk t, Material? m, NotebookAnchor? tag = null) => Run(async ct =>
     {
