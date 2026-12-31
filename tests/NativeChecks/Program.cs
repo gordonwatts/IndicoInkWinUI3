@@ -19,6 +19,7 @@ internal static class Program
                 ppt = Path.Combine(temp, "fixture.pptx");
                 CreatePresentation(ppt);
             }
+            SavedKeysChecks.Run();
             Run(temp, ppt).GetAwaiter().GetResult();
             return 0;
         }
