@@ -16,6 +16,7 @@
 <Compile Include="../../src/IndicoInk/PdfLinks.cs" Link="PdfLinks.cs"/>
 <Compile Include="../../src/IndicoInk/SlideMatching.cs" Link="SlideMatching.cs"/>
 <Compile Include="../../src/IndicoInk/Artwork.cs" Link="Artwork.cs"/>
+<Compile Include="../../src/IndicoInk/BuildDetector.cs" Link="BuildDetector.cs"/>
 <Compile Include="../../src/IndicoInk/DownloadBatch.cs" Link="DownloadBatch.cs"/>
 <Compile Include="../../src/IndicoInk/DesktopSave.cs" Link="DesktopSave.cs"/>
 <Compile Include="../../src/IndicoInk/DiagnosticLog.cs" Link="DiagnosticLog.cs"/>
