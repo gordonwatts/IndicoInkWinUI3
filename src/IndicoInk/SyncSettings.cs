@@ -86,7 +86,8 @@ public sealed partial class MainWindow
             Label($"All local conferences will sync, including any hidden on this device. "
                 + $"Agendas: {totals.Agendas}   Bookmarks: {totals.Bookmarks}   Annotated pages: {totals.Pages}"),
             Label("Anyone who can read the folder can see your agendas, bookmarks, ink and text. "
-                + "People with write access can change them. Only use a folder you trust."),
+                + "People with write access can change or delete them. Shared deletions also remove "
+                + "matching local conferences when you join. Only use a folder you trust."),
             Label("PDFs, API keys, settings and reading position stay on this device."));
         ct.ThrowIfCancellationRequested();
         if (!await Dialog(create ? "Create a shared library?" : "Join this shared library?",
@@ -161,7 +162,8 @@ public sealed partial class MainWindow
                 {
                     foreach (var id in seen)
                         knownSyncFiles.TryAdd(id, 0);
-                    discoveredSyncFiles = result.Files.Concat(discoveredSyncFiles)
+                    // A peer may have retired an old mixed batch while it was queued.
+                    discoveredSyncFiles = (error == null ? result.Files : result.Files.Concat(discoveredSyncFiles))
                         .Where(f => !knownSyncFiles.ContainsKey(f.Id)).DistinctBy(f => f.Id)
                         .OrderByDescending(f => f.Conference).ThenBy(f => f.Id).ToArray();
                     if (error == null)
@@ -227,12 +229,37 @@ public sealed partial class MainWindow
                     currentConference = imported.Conference;
                 }
             }
+            // Keep cleanup independent of delivery. A locked file must not
+            // prevent imports or publication, including the deletion itself.
+            if (error == null)
+            {
+                var retired = await OnSyncDatabase(db => db.PendingSync == 0 ? db.RetiredBatches(8) : [], ct);
+                if (retired.Count != 0)
+                {
+                    var result = await ExchangeFolder(new(connection.Folder, connection.Workspace,
+                        Retire: [.. retired]), ct);
+                    ct.ThrowIfCancellationRequested();
+                    error = result.Error;
+                    if (error == null)
+                    {
+                        await OnSyncDatabase(db =>
+                        {
+                            foreach (var batch in retired)
+                                db.RetiredSync(batch.Id);
+                            return true;
+                        }, ct);
+                        foreach (var batch in retired)
+                            knownSyncFiles.TryRemove(batch.Id, out _);
+                    }
+                }
+            }
             var applyDeferred = !CanApplySync;
             (pending, waitingToApply) = await OnSyncDatabase(db =>
             {
                 if (activity != previousActivity)
                     db.Setting("syncActivity", activity);
-                return (db.PendingSync, (applyDeferred || changed > 0) && db.WaitingSync != 0);
+                return (db.PendingSync + db.RetiredBatches(1).Count,
+                    (applyDeferred || changed > 0) && db.WaitingSync != 0);
             }, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -259,8 +286,16 @@ public sealed partial class MainWindow
                 UpdateSyncCaption();
                 if (changed > 0)
                 {
-                    if (currentConference != null && conference?.Url == eventUrl)
-                        conference = currentConference;
+                    if (eventUrl != null && conference?.Url == eventUrl)
+                    {
+                        if (currentConference == null)
+                        {
+                            ForgetConference(eventUrl);
+                            Show(section == "Settings" ? "Settings" : "Library");
+                        }
+                        else
+                            conference = currentConference;
+                    }
                     if (section == "Library")
                         RefreshLibraryCards();
                     else if (viewer == null && currentConference != null && conference?.Url == eventUrl)
