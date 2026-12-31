@@ -195,6 +195,7 @@ Check(talk.Materials.Single().IsSlide, "relative PDF attachment");
 await LinkedAgendaChecks.Run(ev, talk, Check);
 IndicoDestinationChecks.Run(Check);
 NestedTalkChecks.Run(url, Check);
+DefaultDeckChecks.Run(ev, talk, Check);
 AgendaQueryChecks.Run(Check);
 var dir = Directory.CreateTempSubdirectory("IndicoInk-check").FullName;
 var book = new Book(ev.Url, talk.Id, talk.Materials[0].Url);
