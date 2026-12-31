@@ -694,7 +694,8 @@ public sealed partial class MainWindow : Window
     private FrameworkElement BuildLibraryCard(ConferenceSummary item)
     {
         var annotated = item.Annotated;
-        var cached = item.Cached;
+        var offline = item.Presentations == 0 ? "No presentations"
+            : $"{item.Available} of {item.Presentations} {(item.Presentations == 1 ? "presentation" : "presentations")} available offline";
         var heading = Label(item.Title, 17);
         var actions = More("Actions for " + item.Title,
             Command("Open event in browser", () => Run(_ => Launch(item.Url))),
@@ -727,7 +728,7 @@ public sealed partial class MainWindow : Window
         var panel = Column(heading,
             Caption(string.Join("  ·  ", new[] { item.Dates, new Uri(item.Url).Host, "Opened " + stamp }
                 .Where(v => v.Length > 0))),
-            Caption($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {cached} cached {(cached == 1 ? "deck" : "decks")}"));
+            Caption($"{annotated} annotated {(annotated == 1 ? "page" : "pages")}  ·  {offline}"));
         panel.Spacing = 4;
         panel.Margin = new Thickness(0, 0, 44, 0);
         var opening = new ProgressBar { Visibility = Visibility.Collapsed };
