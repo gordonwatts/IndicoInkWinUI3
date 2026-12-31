@@ -169,6 +169,7 @@ internal static class Program
         CheckDiagnosticLog(temp);
         CheckMcpSettings(temp);
         await SaveChecks.Run(temp);
+        await AgendaSourceChecks.Run(Path.Combine(temp, "agenda-source"));
         foreach (int count in new[] { 2, 3 })
             await MissingOriginal.Check(Path.Combine(temp, $"missing-{count}"), count);
         var data = await File.ReadAllBytesAsync(

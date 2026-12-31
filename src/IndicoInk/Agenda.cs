@@ -452,14 +452,14 @@ public sealed partial class MainWindow
             };
             DayButtons();
             var source = More("Conference actions",
-                Command("Refresh agenda", () => RefreshAgenda(ev.Url)),
+                Command(AgendaSource.RefreshLabel(ev), () => RefreshAgenda(ev.Url)),
                 Command("Download talks", () => Run(Bulk)),
                 Command("Export event notes…", () => Run(ct => Export(null, ct))),
                 Command("Open event in browser", () => Run(_ => Launch(ev.Url))),
                 Command("Copy event URL", () => Copy(ev.Url)));
             source.Content = "Event actions  ▾";
             top.Spacing = 5;
-            top.Children.Add(Caption(string.Join("  ·  ", new[] { ev.Dates,
+            top.Children.Add(Caption(string.Join("  ·  ", new[] { AgendaSource.Indicator(ev), ev.Dates,
                 localTime ? TimeZoneInfo.Local.StandardName : ev.Zone }.Where(v => v.Length > 0))));
             // Reserve both arrows before measuring the potentially long annotated date.
             var dayPicker = new Grid { ColumnSpacing = 8 };
