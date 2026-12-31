@@ -86,9 +86,12 @@ public sealed partial class MainWindow
                             "This leaves other clients, the app and your notes unchanged.", "Remove"))
                         return;
                 }
-                else if (!await Dialog($"Install MCP server for {name}?",
-                        $"Register “indicoink” with {name} for all projects? Only grant access to agents you trust.\n\n{server}",
-                        "Install"))
+                else if (!await Dialog($"Connect {name} to IndicoInk?",
+                        Column(
+                            Label($"{name} will be able to list your conferences, read and export your notes and slides, and add conferences using your saved credentials."),
+                            Label("This access applies to all projects under your Windows account, even when IndicoInk is closed. To revoke access, choose Remove in Settings → MCP server and restart the client."),
+                            Caption($"Server command for “indicoink” (stdio)\n{server}")),
+                        "Connect"))
                     return;
 
                 // The user may have removed or replaced this entry while the prompt was open.
