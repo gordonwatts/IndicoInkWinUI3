@@ -1037,6 +1037,12 @@ public sealed partial class MainWindow
                 })
             )
         );
+        extraction.Children.Add(Btn("Restore AI confirmation prompts", () =>
+        {
+            Prefs = Prefs with { TrustedAgendaServices = [] };
+            SavePrefs();
+            Report("IndicoInk will ask before sending agendas to any AI service.");
+        }));
         p.MaxWidth = 720;
         p.HorizontalAlignment = HorizontalAlignment.Left;
         return Scroll(p);

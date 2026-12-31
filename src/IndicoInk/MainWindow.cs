@@ -885,14 +885,20 @@ public sealed partial class MainWindow : Window
     {
         var prefs = Prefs;
         var key = Credentials.Read(WebAgenda.Key(prefs));
-        if (key == null)
-            throw new InvalidOperationException(
-                "Configure the agenda extraction endpoint and its API key in Settings to import a webpage."
-            );
-        return await WebAgenda.ConfirmImport(url, prefs, key, Net, old,
-            message => old == null
-                ? Dialog("Import webpage agenda?", message, "Import")
-                : Dialog("Refresh webpage agenda?", message, "Refresh"), ct);
+        return await WebAgenda.ConfirmImport(url, prefs, key, Net, old, async message =>
+        {
+            var remember = new CheckBox { Content = "Never ask again for this AI service", IsChecked = false };
+            var content = Scroll(Column(Label(message), remember,
+                Label("This applies to all sites, including refreshes. You can restore prompts in Settings.", 13)));
+            if (!await Dialog(old == null ? "Extract agenda using AI?" : "Refresh agenda using AI?",
+                content, "Send to AI"))
+                return AgendaConsent.Cancel;
+            return remember.IsChecked == true ? AgendaConsent.Always : AgendaConsent.Send;
+        }, service =>
+        {
+            Prefs = Prefs with { TrustedAgendaServices = [.. Prefs.TrustedAgendaServices, service] };
+            SavePrefs();
+        }, ct);
     }
 
     private async Task<T> WithKey<T>(Func<Task<T>> action)
