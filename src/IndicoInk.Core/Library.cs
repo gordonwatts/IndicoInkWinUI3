@@ -145,14 +145,24 @@ public sealed partial class Library : IDisposable
             """,
             r => (Event: r.GetString(0), Pages: r.GetInt32(1))).ToDictionary(v => v.Event, v => v.Pages);
         var hiddenAction = SyncConnection != null;
-        return Events().Select(item =>
+        var cards = new List<ConferenceSummary>();
+        foreach (var item in Events())
         {
             ct.ThrowIfCancellationRequested();
-            var directory = Path.Combine(Folder, "decks", Links.Hash(item.Url));
-            var cached = Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "*.pdf").Count() : 0;
-            return new ConferenceSummary(item.Url, item.Title, item.Dates, item.Opened,
-                totals.GetValueOrDefault(item.Url), cached, hiddenAction);
-        }).ToList();
+            if (Get(item.Url) is not { } conference)
+                continue;
+            int available = 0, total = 0;
+            foreach (var (talk, deck) in conference.CurrentPresentations())
+            {
+                ct.ThrowIfCancellationRequested();
+                total++;
+                if (AvailableOffline(new(item.Url, talk.Id, deck.Url)))
+                    available++;
+            }
+            cards.Add(new ConferenceSummary(item.Url, item.Title, item.Dates, item.Opened,
+                totals.GetValueOrDefault(item.Url), available, total, hiddenAction));
+        }
+        return cards;
     }
 
     public Conference? Get(string url) =>
@@ -290,7 +300,12 @@ public sealed partial class Library : IDisposable
             );
             foreach (var t in merged.Talks)
             {
-                Exec("INSERT OR IGNORE INTO talks(event,id) VALUES($p0,$p1)", merged.Url, t.Id);
+                Exec(
+                    """
+                    INSERT INTO talks(event,id,selected) VALUES($p0,$p1,$p2)
+                    ON CONFLICT(event,id) DO UPDATE SET selected=excluded.selected
+                    WHERE talks.selected='' AND excluded.selected!=''
+                    """, merged.Url, t.Id, InitialDeck(t)?.Url ?? "");
                 // A new profile may receive the split catalog before deletion
                 // records addressed to an earlier, now retired identity.
                 if (importingSync && t.PreviousId is { Length: > 0 } previous)
@@ -321,7 +336,12 @@ public sealed partial class Library : IDisposable
             Exec("INSERT OR IGNORE INTO sync_hidden VALUES($p0)", url);
             return;
         }
-        Exec("DELETE FROM events WHERE url=$p0", url);
+        RemoveLocalConference(url);
+    }
+
+    private void RemoveLocalConference(string url)
+    {
+        Exec("DELETE FROM events WHERE url=$p0; DELETE FROM sync_hidden WHERE event=$p0", url);
         var dir = Path.Combine(Folder, "decks", Links.Hash(url));
         if (Directory.Exists(dir))
             Directory.Delete(dir, true);
@@ -348,7 +368,7 @@ public sealed partial class Library : IDisposable
         return VersionPath(book, legacy ? null : book.Version);
     }
 
-    private string VersionPath(Book b, string? version)
+    private string VersionPath(Book b, string? version, bool migrate = true)
     {
         var folder = Path.Combine(Folder, "decks", Links.Hash(b.Event));
         var key = b.Talk + "\n" + b.Deck;
@@ -357,7 +377,11 @@ public sealed partial class Library : IDisposable
         var path = Path.Combine(folder, Links.Hash(key + "\n" + version) + ".pdf");
         var previous = Path.Combine(folder, Links.Hash(key) + "." + version + ".pdf");
         if (!File.Exists(path) && File.Exists(previous))
+        {
+            if (!migrate)
+                return previous;
             File.Move(previous, path);
+        }
         return path;
     }
 
@@ -469,6 +493,25 @@ public sealed partial class Library : IDisposable
         if (SyncConnection != null)
             Record(new("bookmark", url, id), Json(value));
     });
+
+    private static Material? InitialDeck(Talk talk) =>
+        talk.Materials.Where(m => m.IsSlide)
+            .OrderBy(m => m.Archived)
+            .ThenBy(m => m.IsPowerPoint)
+            .FirstOrDefault();
+
+    public Material? DefaultDeck(string url, Talk talk)
+    {
+        var choice = Selection(url, talk.Id);
+        var saved = talk.Materials.FirstOrDefault(m => m.Url == choice && m.IsSlide);
+        if (saved != null) return saved;
+
+        // Existing installations may have no choice yet. A talk split can also
+        // move the saved deck to a different talk, requiring a new default.
+        var initial = InitialDeck(talk);
+        if (initial != null) Select(new(url, talk.Id, initial.Url));
+        return initial;
+    }
 
     public string? Selection(string url, string id) =>
         Rows("SELECT selected FROM talks WHERE event=$p0 AND id=$p1", r => r.GetString(0), url, id)
@@ -593,6 +636,7 @@ public sealed partial class Library : IDisposable
                 Apply(id, edit, true);
             Exec("DELETE FROM edits WHERE book=$p0 AND undone=1", id);
             Exec("INSERT INTO edits(book,data) VALUES($p0,$p1)", id, Json(edits));
+            Exec("DELETE FROM sync_lost_undo WHERE book=$p0", id);
         });
     }
 

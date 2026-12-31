@@ -4,7 +4,7 @@ using System.Text;
 namespace IndicoInk.Core;
 
 public sealed record ConferenceSummary(string Url, string Title, string Dates, long Opened,
-    int Annotated, int Cached, bool HideLocally);
+    int Annotated, int Available, int Presentations, bool HideLocally);
 
 public sealed record ConferenceActivity(string Url, string Title, string Dates,
     DateTimeOffset? LastOpened, DateTimeOffset? LastAnnotated, bool HasAnnotations);
@@ -48,6 +48,9 @@ public sealed record Talk(
 
 public sealed record Material(string Title, string Url, string Mime = "", bool Archived = false)
 {
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public long? SizeBytes { get; init; }
+
     public bool IsGoogle => Links.GoogleExport(Url) != null;
     public bool IsPowerPoint =>
         Mime.Contains("presentation", StringComparison.OrdinalIgnoreCase)
@@ -113,6 +116,10 @@ public static class Links
             : null;
     }
 
+    // Bump the detector version whenever the criteria for hiding a page change.
+    public static string BuildCacheKey(FileInfo pdf) =>
+        "builds/v2/" + Hash(pdf.FullName + pdf.Length + "|" + pdf.LastWriteTimeUtc.Ticks);
+
     public static string Hash(string text) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text))).ToLowerInvariant();
 }
@@ -142,7 +149,16 @@ public sealed record Mark(
     public static string NewId() => Guid.NewGuid().ToString("N");
 }
 
-public record Edit(int Page, Mark? Before, Mark? After);
+public record Edit(int Page, Mark? Before, Mark? After)
+{
+    public static Edit? CommitText(int page, Mark? original, Mark draft, string text)
+    {
+        // A blank replacement is the same deletion as the trash button.
+        // A blank new draft has neither a before nor an after, so has no history.
+        var next = string.IsNullOrWhiteSpace(text) ? null : draft with { Text = text.ReplaceLineEndings("\n") };
+        return original == next ? null : new(page, original, next);
+    }
+}
 
 public record ViewState(
     int Page = 1,
@@ -150,10 +166,13 @@ public record ViewState(
     double Offset = 0,
     double Left = 0,
     int Pages = 1,
-    double? PageOffsetFraction = null
+    double? PageOffsetFraction = null,
+    bool ShowBuilds = false
 );
 
 public record NotePage(int Page, List<Mark> Marks);
+
+public readonly record struct PenSettings(int ColorIndex, float Thickness);
 
 public record Preferences
 {
@@ -161,10 +180,29 @@ public record Preferences
     ["#111111", "#d13438", "#ca5010", "#107c10", "#0078d4", "#ffffff"];
     public int ColorIndex { get; init; }
     public float Thickness { get; init; } = 2;
+    public PenSettings? NotebookPen { get; init; }
+    public bool ReferencePenHintShown { get; init; }
+
+    // The old shared values remain the slide pen. Snapshot them on the first
+    // change to either pen so an upgrade preserves both initial selections.
+    public PenSettings PenFor(Book book) =>
+        book.IsNotebook && NotebookPen is { } pen ? pen : new(ColorIndex, Thickness);
+
+    public Preferences WithPen(Book book, PenSettings pen) => book.IsNotebook
+        ? this with { NotebookPen = pen }
+        : this with
+        {
+            NotebookPen = NotebookPen ?? new PenSettings(ColorIndex, Thickness),
+            ColorIndex = pen.ColorIndex,
+            Thickness = pen.Thickness,
+        };
+
     public bool AnnotatedOnly { get; init; }
+    public bool LocalAgendaTime { get; init; }
     public bool NotebookListAnnotatedOnly { get; init; }
     public string Endpoint { get; init; } = "https://api.openai.com/v1";
     public string Model { get; init; } = "gpt-5.6-sol";
     public string Effort { get; init; } = "medium";
+    public string[] TrustedAgendaServices { get; init; } = [];
     public bool Logging { get; init; }
 }

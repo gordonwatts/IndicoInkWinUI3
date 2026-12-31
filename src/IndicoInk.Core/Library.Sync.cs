@@ -14,6 +14,7 @@ public sealed partial class Library
         CREATE TABLE IF NOT EXISTS sync_batches(id TEXT PRIMARY KEY, body TEXT NOT NULL, catalog INTEGER NOT NULL, pending INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS sync_batch_pending ON sync_batches(pending);
         CREATE TABLE IF NOT EXISTS sync_heads(entity TEXT, id TEXT, PRIMARY KEY(entity,id));
+        CREATE INDEX IF NOT EXISTS sync_heads_id ON sync_heads(id);
         CREATE TABLE IF NOT EXISTS sync_superseded(entity TEXT, id TEXT, PRIMARY KEY(entity,id));
         CREATE TABLE IF NOT EXISTS sync_dirty(entity TEXT PRIMARY KEY, kind TEXT, event TEXT, talk TEXT);
         CREATE TABLE IF NOT EXISTS sync_marks(
@@ -21,7 +22,14 @@ public sealed partial class Library
             PRIMARY KEY(book,page,id)
         );
         CREATE INDEX IF NOT EXISTS sync_marks_entity ON sync_marks(book,entity);
+        CREATE TABLE IF NOT EXISTS sync_reviews(
+            book INTEGER REFERENCES books ON DELETE CASCADE, entity TEXT, ticket TEXT UNIQUE,
+            PRIMARY KEY(book,entity)
+        );
+        CREATE TABLE IF NOT EXISTS sync_lost_undo(book INTEGER PRIMARY KEY REFERENCES books ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS sync_hidden(event TEXT PRIMARY KEY);
+        CREATE TABLE IF NOT EXISTS sync_generations(event TEXT PRIMARY KEY, generation INTEGER NOT NULL);
+        CREATE TABLE IF NOT EXISTS sync_retired(id TEXT PRIMARY KEY, cleanup TEXT NOT NULL);
         CREATE TABLE IF NOT EXISTS notebook_pages(
             book INTEGER REFERENCES books ON DELETE CASCADE, page INTEGER, id TEXT, position INTEGER,
             PRIMARY KEY(book,page), UNIQUE(book,id)
@@ -95,25 +103,6 @@ public sealed partial class Library
     public int PendingSync => Rows("SELECT count(*) FROM sync_log WHERE pending=1", r => r.GetInt32(0)).Single();
     public int WaitingSync => Rows("SELECT count(*) FROM sync_dirty", r => r.GetInt32(0)).Single();
 
-    // State 2 keeps unsupported edits in the local history without scheduling
-    // retries. Only current heads need attention. Use the displayed notebook
-    // page even when a subsequent import has moved it.
-    public List<string> LocalOnlyChanges() => Rows(
-        """
-        SELECT h.entity,m.page FROM sync_log l JOIN sync_heads h ON h.id=l.id
-        LEFT JOIN sync_marks m ON m.entity=h.entity AND m.id=json_extract(l.body,'$.Branch')
-        WHERE l.pending=2
-        """,
-        r =>
-        {
-            var key = Parse<SyncKey>(r.GetString(0));
-            var talk = key.Talk == "" ? "" : $", talk {key.Talk}";
-            var page = key.Deck == Book.Notebook
-                ? $", notebook page {(r.IsDBNull(1) ? key.Position : r.GetInt32(1))}"
-                : key.Slide > 0 ? $", slide {key.Slide}" : "";
-            return $"{key.Kind} at {key.Event}{talk}{page}";
-        });
-
     public List<SyncFile> SyncOutbox(int limit)
     {
         if (PendingSync == 0)
@@ -156,7 +145,7 @@ public sealed partial class Library
             ready.Add((record, size));
         }
         var batches = new List<(SyncBatch Batch, string Body, bool Catalog)>();
-        foreach (var group in ready.GroupBy(r => r.Record.Key.Kind == "conference"))
+        foreach (var group in ready.GroupBy(r => r.Record.Key.Kind is "conference" or "delete"))
         {
             var pending = new List<SyncRecord>();
             int bytes = envelope;
@@ -221,7 +210,7 @@ public sealed partial class Library
     {
         var entity = Json(key);
         var record = new SyncRecord(SyncConnection!.Workspace, Guid.NewGuid(), key,
-            parents ?? Heads(entity).Select(h => h.Id).ToArray(), value, branch, lastAnnotated);
+            parents ?? Heads(entity).Select(h => h.Id).ToArray(), value, branch, lastAnnotated, Generation(key.Event));
         AppendSync(record, Json(record), true);
         notifySync = true;
         return record;
@@ -231,6 +220,8 @@ public sealed partial class Library
     {
         string entity = Json(record.Key), id = record.Id.ToString("D");
         Exec("INSERT INTO sync_log(id,body,pending) VALUES($p0,$p1,$p2)", id, body, pending ? 1 : 0);
+        if (record.Key.Kind == "delete")
+            return;
         foreach (var parent in record.Parents)
         {
             string obsolete = parent.ToString("D");
@@ -264,29 +255,72 @@ public sealed partial class Library
                 record.Validate(connection.Workspace, record.Id);
             return (Batch: batch, item.Body);
         }).ToList();
+        if (batches.GroupBy(b => b.Batch.Id).Any(g => g.Select(b => b.Body).Distinct().Skip(1).Any()))
+            throw new InvalidDataException("Conflicting copies of a sync file.");
         var changed = 0;
         Atomic(() =>
         {
+            // Check immutable identities before a newer generation can purge
+            // the previous journal or touch the on-disk PDF cache.
+            var savedFiles = new HashSet<Guid>();
+            var savedRecords = new Dictionary<Guid, string>();
             foreach (var (batch, body) in batches)
             {
-                var batchId = batch.Id.ToString("D");
-                var saved = Rows("SELECT body FROM sync_batches WHERE id=$p0", r => r.GetString(0), batchId)
-                    .FirstOrDefault();
-                if (saved != null && saved != body)
-                    throw new InvalidDataException("A published sync file was modified.");
+                var saved = Rows("SELECT body FROM sync_batches WHERE id=$p0", r => r.GetString(0),
+                    batch.Id.ToString("D")).SingleOrDefault();
                 if (saved != null)
+                {
+                    if (saved != body)
+                        throw new InvalidDataException("A published sync file was modified.");
+                    savedFiles.Add(batch.Id);
                     continue;
+                }
                 foreach (var record in batch.Records)
                 {
-                    var encoded = Json(record);
                     var existing = Rows("SELECT body FROM sync_log WHERE id=$p0", r => r.GetString(0),
-                        record.Id.ToString("D")).FirstOrDefault();
-                    if (existing == null)
+                        record.Id.ToString("D")).SingleOrDefault();
+                    if (existing != null)
+                    {
+                        if (existing != Json(record))
+                            throw new InvalidDataException("A published sync record was modified.");
+                        savedRecords[record.Id] = existing;
+                    }
+                }
+            }
+            // A reopened event can arrive before its deletion file. Each record
+            // carries the generation so delivery order cannot revive older work.
+            foreach (var group in batches.SelectMany(b => b.Batch.Records).GroupBy(r => r.Key.Event))
+            {
+                var generation = group.Max(r => r.Generation);
+                if (generation > Generation(group.Key))
+                {
+                    AdvanceGeneration(group.Key, generation);
+                    changed++;
+                }
+            }
+            foreach (var (batch, body) in batches)
+            {
+                if (!savedFiles.Add(batch.Id))
+                    continue;
+                var batchId = batch.Id.ToString("D");
+                var stale = new List<Guid>();
+                foreach (var record in batch.Records)
+                {
+                    if (record.Key.Kind != "delete" && record.Generation < Generation(record.Key.Event))
+                    {
+                        stale.Add(record.Id);
+                        continue;
+                    }
+                    var encoded = Json(record);
+                    if (savedRecords.TryAdd(record.Id, encoded))
                         AppendSync(record, encoded, false);
-                    else if (existing != encoded)
+                    else if (savedRecords[record.Id] != encoded)
                         throw new InvalidDataException("A published sync record was modified.");
                 }
-                Exec("INSERT INTO sync_batches VALUES($p0,$p1,0,0)", batchId, body);
+                if (stale.Count != 0)
+                    RetireBatch(batch.Id, body, [.. stale]);
+                else
+                    Exec("INSERT INTO sync_batches VALUES($p0,$p1,0,0)", batchId, body);
             }
             var keys = Rows(
                 """
@@ -358,6 +392,7 @@ public sealed partial class Library
             Exec("DELETE FROM marks WHERE book=$p0 AND page=$p1 AND id=$p2", id, page, mark);
         Exec("DELETE FROM sync_marks WHERE book=$p0 AND entity=$p1", id, entity);
         var used = new HashSet<string>();
+        var typedCopies = 0;
         foreach (var group in heads.Where(h => h.Value != null).GroupBy(h => h.Value))
         {
             var head = group.First();
@@ -365,11 +400,15 @@ public sealed partial class Library
             if (!used.Add(display))
                 display = "sync-" + head.Id.ToString("N");
             var mark = Parse<Mark>(head.Value!) with { Id = display };
+            if (mark.Text != null) typedCopies++;
             Exec("INSERT OR REPLACE INTO marks VALUES($p0,$p1,$p2,$p3)", id, page, display, Json(mark));
             MapMark(id, page, display, entity, group.Select(h => h.Id).ToArray());
         }
-        // Undoing a pre-merge snapshot could silently erase edits from another device.
-        Exec("DELETE FROM edits WHERE book=$p0", id);
+        if (typedCopies > 1)
+            Exec("INSERT OR REPLACE INTO sync_reviews VALUES($p0,$p1,$p2)", id, entity, Guid.NewGuid().ToString("N"));
+        else if (previous.Count > 1)
+            Exec("DELETE FROM sync_reviews WHERE book=$p0 AND entity=$p1", id, entity);
+        ClearMergedHistory(id);
     }
 
     private Book BookFor(long id) =>

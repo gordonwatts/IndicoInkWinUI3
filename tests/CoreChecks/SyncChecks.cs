@@ -65,7 +65,7 @@ internal static class SyncChecks
                 && b.Marks(b.Open(book), 1).Single().Text == "A",
                 "valid edits, including 65,536 characters, publish independently of a rejected note");
             check(a.Marks(id, 1).Single().Text == tooLong.Text && a.PendingSync == 0
-                && a.SyncOutbox(8).Count == 0 && a.LocalOnlyChanges().Single().Contains("notebook page 1"),
+                && a.SyncOutbox(8).Count == 0 && a.LocalOnlyChanges().Single().Location.Contains("notebook page 1"),
                 "an oversized note stays local with an actionable warning and no retry loop");
         }
         using (var a = new Library(left))
@@ -179,6 +179,8 @@ internal static class SyncChecks
     internal static async Task Run(Conference conference, Book source, Action<bool, string> check)
     {
         SyncBatchChecks.Run(check);
+        await SyncVersionChecks.Run(conference, source, check);
+        await DeletionChecks.Run(conference, source, check);
         var root = Directory.CreateTempSubdirectory("IndicoInk-sync-").FullName;
         try
         {
@@ -200,9 +202,18 @@ internal static class SyncChecks
                 "canceling after a folder preview leaves the empty folder untouched");
             var workspace = (await Exchange(new(folder, null, Pairing: PairingMode.Create))).Workspace;
             check(workspace != Guid.Empty, "a separate process pairs a disposable folder");
-            check((await Exchange(new(folder, null, Pairing: PairingMode.Preview))).Workspace == workspace
+            var manifest = Path.Combine(folder, "workspace.json");
+            var originalManifest = await File.ReadAllBytesAsync(manifest, ct);
+            var entries = Directory.GetFileSystemEntries(folder).Order().ToArray();
+            var joinPreview = await Exchange(new(folder, null, Pairing: PairingMode.Preview));
+            var previewedManifest = await File.ReadAllBytesAsync(manifest, ct);
+            check(entries.SequenceEqual(Directory.GetFileSystemEntries(folder).Order())
+                && originalManifest.SequenceEqual(previewedManifest),
+                "canceling a join preview leaves the existing library and its manifest unchanged");
+            check(joinPreview.Workspace == workspace
                 && (await FolderSync.Run(executable, new(folder, null, Pairing: PairingMode.Create), ct)).Error != null,
                 "preview identifies an existing library and create cannot silently join it");
+            TalkWarningChecks.Run(root, conference, new(folder, workspace), check);
             CheckSparseAndOversizedNotes(root, conference, source, new(folder, workspace), check);
             var unrelated = Directory.CreateDirectory(Path.Combine(root, "unrelated")).FullName;
             var other = await Exchange(new(unrelated, null));
@@ -321,6 +332,8 @@ internal static class SyncChecks
                 "a notebook reference retains the original slide version");
 
             var leftNote = Note("Tablet's offline page");
+            check(!laptop.HasNoteReviews() && !laptop.UndoClearedBySync(laptop.Open(original)),
+                "routine sync leaves an empty history unexplained and raises no duplicate review");
             var rightNote = Note("Laptop's offline page");
             foreach (var (device, text, page) in new[] { (reopened, "Tablet text", leftNote), (laptop, "Laptop text", rightNote) })
             {
@@ -354,6 +367,15 @@ internal static class SyncChecks
                 check(device.ConferenceHistory().Single().LastAnnotated == latestEdit,
                     "concurrent edits retain the newest original timestamp despite reverse delivery");
                 var merged = device.Marks(device.Open(original), 1);
+                var review = device.NoteReviews().Single();
+                check(device.HasNoteReviews() && review.Book == original && review.Page == 1 &&
+                    review.Copies.Order().SequenceEqual(new[] { "Laptop text", "Tablet text" }),
+                    "review locates both competing notes on the exact revision without needing the PDF");
+                check(device.UndoClearedBySync(device.Open(original)) && !device.UndoClearedBySync(device.Open(newer)),
+                    "merge explains lost Undo only on the affected revision");
+                device.AcknowledgeReviews([review]);
+                check(!device.HasNoteReviews() && device.Marks(device.Open(original), 1).Count == 4,
+                    "acknowledging duplicate notes leaves both intact");
                 check(merged.Count == 4 && merged.Select(m => m.Text).OfType<string>().Order().SequenceEqual(
                     new[] { "Laptop text", "Tablet text" }), "offline strokes merge and both edited text notes survive");
                 var notes = device.Open(notebook);
@@ -372,11 +394,14 @@ internal static class SyncChecks
             }
             var oldStroke = reopened.Marks(reopened.Open(original), 1).First(m => m.Text == null);
             reopened.Change(reopened.Open(original), [new(1, oldStroke, null)]);
+            check(!reopened.UndoClearedBySync(reopened.Open(original)) && reopened.HasHistory(reopened.Open(original), false),
+                "a new local edit restores normal Undo");
             await Publish(reopened);
             await Receive(laptop);
             check(laptop.Marks(laptop.Open(original), 1).All(m => m.Id != oldStroke.Id), "an observed erase propagates");
             check(reopened.History(reopened.Open(original), redo: false) == 1 && reopened.PendingSync > 0,
                 "local undo queues a new edit");
+            check(!reopened.UndoClearedBySync(reopened.Open(original)), "normal exhaustion of Undo stays unexplained");
             await Publish(reopened);
             await Receive(laptop);
             check(laptop.Marks(laptop.Open(original), 1).Count(m => m.Id == oldStroke.Id) == 1

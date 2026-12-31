@@ -11,14 +11,26 @@ public sealed partial class MainWindow
     // visit, without overlaying the paper or taking focus from the pen.
     private void SetSyncError(string? error)
     {
-        if (syncError == error) return;
         syncError = error;
+        UpdateSyncIndicator();
+    }
+
+    private SyncIndicator syncIndicator;
+    private TextBlock? pausedQueue;
+
+    private void UpdateSyncIndicator()
+    {
+        var indicator = SyncIndicator.Read(Db, syncConnection, syncError);
+        if (syncIndicator == indicator) return;
+        syncIndicator = indicator;
         var settings = destinations["Settings"];
-        settings.InfoBadge = error == null ? null : new InfoBadge
+        settings.InfoBadge = !indicator.Warning && indicator.PausedCount == null ? null : new InfoBadge
         {
-            IconSource = new SymbolIconSource { Symbol = Symbol.Important },
+            IconSource = new SymbolIconSource { Symbol = indicator.Warning ? Symbol.Important : Symbol.Pause },
         };
-        Named(settings, error == null ? "Settings" : "Settings · Folder sync needs attention");
+        Named(settings, indicator.SettingsName);
+        if (pausedQueue != null)
+            pausedQueue.Text = indicator.Caption;
     }
 
     private CancellationTokenSource? syncAttempt;
@@ -30,6 +42,8 @@ public sealed partial class MainWindow
     private int syncFailures;
     private bool syncClosing;
     private bool folderLarge;
+    private Button? upgradeSyncButton;
+    private bool upgradeSyncRequired;
     private sealed record SyncActivity(DateTimeOffset? Published = null, DateTimeOffset? Checked = null,
         DateTimeOffset? Received = null);
 
@@ -37,12 +51,23 @@ public sealed partial class MainWindow
     {
         var connection = Db.SyncConnection;
         syncCaption = Label("");
+        localOnlyList = Column();
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetLiveSetting(
             syncCaption, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
         var actions = Tools(Btn(connection == null ? "Choose sync folder" : "Locate sync folder",
             () => Run(PairFolder, "Connecting sync folder…")));
+        pausedQueue = null;
         if (connection != null)
         {
+            if (connection.Paused)
+            {
+                UpdateSyncIndicator();
+                var queue = pausedQueue = Label(syncIndicator.Caption);
+                actions.Children.Add(queue);
+                // Reveal the count and Resume command even below long status messages.
+                queue.Loaded += (_, _) => queue.StartBringIntoView(
+                    new BringIntoViewOptions { VerticalAlignmentRatio = 0, AnimationDesired = false });
+            }
             actions.Children.Add(Btn(connection.Paused ? "Resume sync" : "Pause sync", () => Run(_ =>
             {
                 Db.Setting("folderSync", connection with { Paused = !connection.Paused });
@@ -51,12 +76,20 @@ public sealed partial class MainWindow
                 return Task.CompletedTask;
             })));
             if (!connection.Paused)
+            {
                 actions.Children.Add(Btn("Check now", CheckFolderNow));
+                upgradeSyncButton = Btn("Upgrade sync library…", () => Run(async ct =>
+                {
+                    if (await ConfirmSyncUpgrade(connection.Folder, connection.Workspace, ct))
+                        CheckFolderNow();
+                }, "Upgrading sync library…"));
+                actions.Children.Add(upgradeSyncButton);
+            }
         }
         UpdateSyncCaption();
         return Surface(Column(Label("Folder sync", 20),
             Label(connection?.Folder ?? "Choose the same OneDrive or Dropbox folder on each computer."),
-            syncCaption, actions), 12);
+            syncCaption, actions, localOnlyList), 12);
     }
 
     private async Task PairFolder(CancellationToken ct)
@@ -70,29 +103,64 @@ public sealed partial class MainWindow
         await ConnectFolder(folder, ct);
     }
 
+    private async Task<bool> ConfirmSyncUpgrade(string path, Guid workspace, CancellationToken ct)
+    {
+        ct.ThrowIfCancellationRequested();
+        if (!await Dialog("Upgrade this shared library?",
+                Label($"{path}\n\nThis changes the shared sync format from version 1 to version {FolderSync.CurrentVersion} "
+                    + "for notebook slide references and shared deletions. It keeps the library ID, history and pending edits. "
+                    + "Older apps will stop syncing when they receive the upgrade. You can’t undo it in IndicoInk.\n\n"
+                    + "Finish syncing and update IndicoInk on every device first. Upgrade once, then wait for "
+                    + "your cloud provider to deliver workspace.json before resuming other devices."),
+                "Upgrade library"))
+            return false;
+        ct.ThrowIfCancellationRequested();
+        var result = await ExchangeFolder(new(path, workspace, Pairing: PairingMode.Upgrade), ct);
+        if (result.Error != null)
+            throw new IOException(result.Error);
+        return true;
+    }
+
     private async Task ConnectFolder(Windows.Storage.StorageFolder folder, CancellationToken ct)
     {
         FolderSync.CheckLocation(Db.Folder, folder.Path);
         var current = Db.SyncConnection;
         var preview = await ExchangeFolder(new(folder.Path, current?.Workspace, Pairing: PairingMode.Preview), ct);
-        if (preview.Error != null)
+        if (preview.Error != null && !preview.UpgradeRequired)
             throw new IOException(preview.Error);
         var create = preview.Workspace == Guid.Empty;
         var totals = await OnSyncDatabase(db => db.SyncPreview(), ct);
         var details = Column(
             Label(folder.Path),
-            Label(create ? "This folder is empty. IndicoInk will create a shared library here."
+            Label(preview.UpgradeRequired
+                ? "This version 1 library needs an upgrade before merging with your local notes and agendas. You’ll review that change next."
+                : create ? "This folder is empty. IndicoInk will create a shared library here."
                 : "Changes from this shared library will merge with your local notes and agendas."),
-            Label($"All local conferences will sync, including any hidden on this device. "
-                + $"Agendas: {totals.Agendas}   Bookmarks: {totals.Bookmarks}   Annotated pages: {totals.Pages}"),
+            Label("All local conferences will sync, including any hidden on this device. "
+                + "Conferences you open in the future will also synchronize automatically.\n"
+                + $"Agendas: {totals.Agendas}   Bookmarks: {totals.Bookmarks}   Annotated pages: {totals.Pages}\n\n"
+                + "The shared folder retains a history of changes, which may include previously edited or deleted content."),
             Label("Anyone who can read the folder can see your agendas, bookmarks, ink and text. "
-                + "People with write access can change them. Only use a folder you trust."),
+                + "People with write access can change or delete them. Shared deletions also remove "
+                + "matching local conferences when you join. Only use a folder you trust."),
             Label("PDFs, API keys, settings and reading position stay on this device."));
+        details.Children.Add(new Expander
+        {
+            Header = "How conflicting edits are handled",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = Label("If two devices edit the same typed note at once, IndicoInk may keep both copies for review. " +
+                "Notebook pages can change position. If one device adds a bookmark while another removes it, the bookmark stays. " +
+                "Merging changes can clear Undo history in the affected notebook or slide deck to protect edits from other devices."),
+        });
+        var previewPanel = Scroll(details);
+        previewPanel.MaxHeight = Math.Max(120, root.ActualHeight * .55);
         ct.ThrowIfCancellationRequested();
         if (!await Dialog(create ? "Create a shared library?" : "Join this shared library?",
-                details, create ? "Create and sync" : "Join and sync"))
+                previewPanel, create ? "Create and sync" : "Join and sync"))
             return;
         ct.ThrowIfCancellationRequested();
+        if (preview.UpgradeRequired && !await ConfirmSyncUpgrade(folder.Path, preview.Workspace, ct))
+            return;
         var result = await ExchangeFolder(create
             ? new(folder.Path, null, Pairing: PairingMode.Create)
             : new(folder.Path, preview.Workspace), ct);
@@ -137,17 +205,27 @@ public sealed partial class MainWindow
         var pending = 0;
         var eventUrl = conference?.Url;
         Conference? currentConference = null;
+        var needsUpgrade = false;
+        void RequireCompatible(FolderResult result)
+        {
+            ct.ThrowIfCancellationRequested();
+            if (result.IncompatibleVersion != null || result.Workspace != connection.Workspace)
+            {
+                needsUpgrade = result.UpgradeRequired;
+                throw new IOException(result.Error ?? "The sync library changed. Locate the original folder.");
+            }
+        }
         try
         {
             if (syncError == null) UpdateSyncCaption();
             var outbox = await OnSyncDatabase(db => db.SyncOutbox(8), ct);
             foreach (var file in outbox)
                 knownSyncFiles.TryAdd(file.Id, 0);
-            if (scan || outbox.Count != 0)
+            if (scan || outbox.Count != 0 || waitingToApply)
             {
                 var result = await ExchangeFolder(new(connection.Folder, connection.Workspace,
                     Publish: [.. outbox], List: scan), ct);
-                ct.ThrowIfCancellationRequested();
+                RequireCompatible(result);
                 var seen = await OnSyncDatabase(db =>
                 {
                     foreach (var id in result.Published)
@@ -161,7 +239,8 @@ public sealed partial class MainWindow
                 {
                     foreach (var id in seen)
                         knownSyncFiles.TryAdd(id, 0);
-                    discoveredSyncFiles = result.Files.Concat(discoveredSyncFiles)
+                    // A peer may have retired an old mixed batch while it was queued.
+                    discoveredSyncFiles = (error == null ? result.Files : result.Files.Concat(discoveredSyncFiles))
                         .Where(f => !knownSyncFiles.ContainsKey(f.Id)).DistinctBy(f => f.Id)
                         .OrderByDescending(f => f.Conference).ThenBy(f => f.Id).ToArray();
                     if (error == null)
@@ -176,7 +255,7 @@ public sealed partial class MainWindow
                 {
                     lastReadSyncFile = read[^1].Id;
                     var batch = await ExchangeFolder(new(connection.Folder, connection.Workspace, Read: read), ct);
-                    ct.ThrowIfCancellationRequested();
+                    RequireCompatible(batch);
                     error ??= batch.Error;
                     if (CanApplySync)
                     {
@@ -227,12 +306,37 @@ public sealed partial class MainWindow
                     currentConference = imported.Conference;
                 }
             }
+            // Keep cleanup independent of delivery. A locked file must not
+            // prevent imports or publication, including the deletion itself.
+            if (error == null)
+            {
+                var retired = await OnSyncDatabase(db => db.PendingSync == 0 ? db.RetiredBatches(8) : [], ct);
+                if (retired.Count != 0)
+                {
+                    var result = await ExchangeFolder(new(connection.Folder, connection.Workspace,
+                        Retire: [.. retired]), ct);
+                    RequireCompatible(result);
+                    error = result.Error;
+                    if (error == null)
+                    {
+                        await OnSyncDatabase(db =>
+                        {
+                            foreach (var batch in retired)
+                                db.RetiredSync(batch.Id);
+                            return true;
+                        }, ct);
+                        foreach (var batch in retired)
+                            knownSyncFiles.TryRemove(batch.Id, out _);
+                    }
+                }
+            }
             var applyDeferred = !CanApplySync;
             (pending, waitingToApply) = await OnSyncDatabase(db =>
             {
                 if (activity != previousActivity)
                     db.Setting("syncActivity", activity);
-                return (db.PendingSync, (applyDeferred || changed > 0) && db.WaitingSync != 0);
+                return (db.PendingSync + db.RetiredBatches(1).Count,
+                    (applyDeferred || changed > 0) && db.WaitingSync != 0);
             }, ct);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
@@ -245,6 +349,7 @@ public sealed partial class MainWindow
             syncAttempt = null;
             if (!syncClosing && !ct.IsCancellationRequested)
             {
+                upgradeSyncRequired = needsUpgrade;
                 SetSyncError(error);
                 if (error != null)
                 {
@@ -257,10 +362,19 @@ public sealed partial class MainWindow
                     syncFailures = 0;
                 }
                 UpdateSyncCaption();
+                if (changed > 0) UpdateReviewNotice();
                 if (changed > 0)
                 {
-                    if (currentConference != null && conference?.Url == eventUrl)
-                        conference = currentConference;
+                    if (eventUrl != null && conference?.Url == eventUrl)
+                    {
+                        if (currentConference == null)
+                        {
+                            ForgetConference(eventUrl);
+                            Show(section == "Settings" ? "Settings" : "Library");
+                        }
+                        else
+                            conference = currentConference;
+                    }
                     if (section == "Library")
                         RefreshLibraryCards();
                     else if (viewer == null && currentConference != null && conference?.Url == eventUrl)
@@ -276,29 +390,29 @@ public sealed partial class MainWindow
 
     private void UpdateSyncCaption()
     {
+        refreshTalkWarning?.Invoke();
         if (syncCaption == null)
             return;
         var connection = Db.SyncConnection;
         var times = Db.Setting<SyncActivity>("syncActivity") ?? new();
+        if (upgradeSyncButton != null)
+            upgradeSyncButton.Visibility = upgradeSyncRequired && syncError != null
+                ? Visibility.Visible : Visibility.Collapsed;
         var text = new List<string>();
         if (connection == null)
             text.Add("Your edits are saved on this device.");
         else
         {
-            var pending = Db.PendingSync;
-            text.Add(connection.Paused ? "Paused. New edits are saved locally and queued."
-                : syncAttempt != null ? "Checking shared folder…"
-                : pending > 0 ? $"{pending} local changes waiting to publish."
-                : "Local changes are saved.");
+            if (!connection.Paused)
+            {
+                var pending = Db.PendingSync;
+                text.Add(syncAttempt != null ? "Checking shared folder…"
+                    : pending > 0 ? $"{pending} local changes waiting to publish."
+                    : "Local changes are saved.");
+            }
             if (Db.WaitingSync > 0)
                 text.Add("Some shared edits are waiting for their conference agenda.");
-            var localOnly = Db.LocalOnlyChanges();
-            if (localOnly.Count > 0)
-            {
-                text.Add("These changes exceed sync limits and remain on this device. "
-                    + "Shorten long notes to 65,536 characters or fewer, or split them across notes.");
-                text.AddRange(localOnly);
-            }
+            UpdateLocalOnlyList();
             if (syncError != null)
                 text.Add(syncError);
             if (folderLarge)
@@ -311,6 +425,7 @@ public sealed partial class MainWindow
                 text.Add($"Last change received from the folder {received.ToLocalTime():g}");
         }
         var caption = string.Join(Environment.NewLine, text);
+        syncCaption.Visibility = caption.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (syncCaption.Text != caption) syncCaption.Text = caption;
     }
 }

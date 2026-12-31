@@ -13,8 +13,10 @@ internal sealed record SyncBatch(Guid Id, SyncRecord[] Records);
 
 internal sealed record SyncRecord(
     Guid Workspace, Guid Id, SyncKey Key, Guid[] Parents, string? Value, string? Branch = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LastAnnotated = null)
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] long? LastAnnotated = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] long Generation = 0)
 {
+    internal const int MaxNoteLength = 65536;
     internal const int MaxBytes = 8 * 1024 * 1024;
 
     internal static bool IsVersion(string? version) =>
@@ -22,13 +24,20 @@ internal sealed record SyncRecord(
 
     internal void Validate(Guid workspace, Guid file)
     {
-        if (Id != file || Id == Guid.Empty || Workspace != workspace || Key == null
+        if (Id != file || Id == Guid.Empty || Workspace != workspace || Key == null || Generation < 0
             || Parents == null || Parents.Length > 1024 || Parents.Distinct().Count() != Parents.Length
             || Parents.Contains(Id) || Parents.Contains(Guid.Empty) || !Address(Key.Event))
             throw new InvalidDataException("Invalid sync record identity.");
         if (LastAnnotated is long time && (Key.Kind != "mark" || time < 0
             || time > DateTimeOffset.MaxValue.ToUnixTimeMilliseconds()))
             throw new InvalidDataException("Invalid annotation timestamp.");
+        if (Key.Kind == "delete")
+        {
+            if (Key != new SyncKey("delete", Key.Event) || Generation == 0
+                || Value != null || Branch != null || Parents.Length != 0)
+                throw new InvalidDataException("Invalid conference deletion.");
+            return;
+        }
         if (Key.Kind is "conference" or "bookmark")
         {
             if (Key != (Key.Kind == "conference" ? new("conference", Key.Event)
@@ -81,7 +90,7 @@ internal sealed record SyncRecord(
         if (mark.Id != Key.Mark || mark.Color is not { Length: 7 } || mark.Color[0] != '#'
             || !mark.Color[1..].All(Uri.IsHexDigit) || !float.IsFinite(mark.Width) || mark.Width <= 0
             || !float.IsFinite(mark.TextWidth) || mark.Points == null || mark.Points.Count is < 1 or > 100000
-            || mark.Text?.Length > 65536 || mark.Points.Any(p => p == null || !float.IsFinite(p.X)
+            || mark.Text?.Length > MaxNoteLength || mark.Points.Any(p => p == null || !float.IsFinite(p.X)
                 || !float.IsFinite(p.Y) || !float.IsFinite(p.Pressure)))
             throw new InvalidDataException("Invalid synced annotation.");
     }

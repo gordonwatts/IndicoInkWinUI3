@@ -88,6 +88,10 @@ public static class Indico
                         link.AbsoluteUri,
                         m.Str("mimetype", "content_type", "type")
                     )
+                    {
+                        SizeBytes = long.TryParse(m.Str("size", "file_size", "fileSize"), out var bytes)
+                            && bytes > 0 ? bytes : null
+                    }
                 );
             }
             return result;
@@ -214,13 +218,15 @@ public sealed class BrowserVerificationException(Uri uri)
     public Uri Resource { get; } = uri;
 }
 
-public sealed class KeyRequiredException(Uri uri)
+public sealed class KeyRequiredException(Uri uri, CancellationToken cancellation = default)
     : Exception("An Indico access key is required for " + uri.Authority + ".")
 {
     public Uri Origin { get; } = new(uri.GetLeftPart(UriPartial.Authority));
+    public string Resource { get; } = uri.AbsolutePath;
+    internal CancellationToken Cancellation { get; } = cancellation;
 }
 
-public sealed class Network
+public sealed partial class Network
 {
     private readonly HttpClient client;
     private readonly Func<string, string?> readKey;
@@ -262,7 +268,7 @@ public sealed class Network
             var origin = url.GetLeftPart(UriPartial.Authority);
             string? key =
                 credentialOrigin?.GetLeftPart(UriPartial.Authority) == origin
-                    ? readKey(origin)
+                    ? TrialKey(origin) ?? readKey(origin)
                     : null;
             var requestUri = new UriBuilder(url);
             using var req = new HttpRequestMessage(HttpMethod.Get, url);
@@ -311,7 +317,7 @@ public sealed class Network
                 response.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden
                 && credentialOrigin?.GetLeftPart(UriPartial.Authority) == origin
             )
-                throw new KeyRequiredException(url);
+                throw new KeyRequiredException(url, token);
             if (!response.IsSuccessStatusCode)
                 throw new HttpRequestException(
                     $"Download from {url.Host} returned HTTP {(int)response.StatusCode}.",
@@ -337,6 +343,8 @@ public sealed class Network
                     .ConfigureAwait(false);
                 progress?.Invoke(total, expected);
             }
+            if (key != null && trial.Value is { } pending && pending.Origin == origin)
+                pending.Verified = true;
             // Return the final navigation URL, never the request URI with a legacy key.
             return url;
         }
@@ -351,6 +359,14 @@ public sealed class Network
         );
         using var data = new MemoryStream();
         await Read(endpoint, url, data, 15_000_000, ct).ConfigureAwait(false);
-        return Indico.Parse(url, System.Text.Encoding.UTF8.GetString(data.ToArray()));
+        try
+        {
+            return Indico.Parse(url, System.Text.Encoding.UTF8.GetString(data.ToArray()));
+        }
+        catch (KeyRequiredException)
+        {
+            // Some Indico sites return an empty results array for protected events.
+            throw new KeyRequiredException(endpoint, ct);
+        }
     }
 }

@@ -5,6 +5,7 @@ using IndicoInk;
 using IndicoInk.Core;
 using ModelContextProtocol;
 using ModelContextProtocol.Server;
+using ModelContextProtocol.Protocol;
 using Windows.Data.Pdf;
 
 var folder = Library.ResolveFolder();
@@ -114,10 +115,36 @@ public sealed partial class LibraryTools(string folder, Network network)
         return (conference, pages);
     }
 
-    [Description("Export saved annotations for a conference URL and optional talk ID. Returns the absolute Markdown path. Open the linked local PNGs to inspect annotated slides and notebook pages directly. No transcription.")]
-    public async Task<string> ExportNotes(string url,
-        [Description("Absolute path to a new .md file in an existing local folder. A sibling folder holds the PNGs.")]
-        string markdownPath, CancellationToken ct, string? talkId = null)
+    // Decode the cached background while its WinRT stream is open. Only PDF failures
+    // are recoverable here. Annotation and output errors must still fail the export.
+    private static async Task<Bitmap?> Background(PdfDocument? pdf, int number)
+    {
+        if (pdf == null || !Slides.HasPage(pdf, number))
+            return null;
+        try
+        {
+            using var stream = await Slides.Render(pdf, number, 1600);
+            using var input = stream.AsStreamForRead();
+            using var slide = new Bitmap(input);
+            return new Bitmap(slide);
+        }
+        catch (Exception ex) when (ex is not (OperationCanceledException or OutOfMemoryException))
+        {
+            return null;
+        }
+    }
+
+    [Description("Export a saved snapshot of annotated slides and notebook pages without downloading or transcription. " +
+        "Returns the absolute Markdown path first, then warnings by talk and slide for missing PDF backgrounds. " +
+        "Saved ink and typed notes are still exported. Use linked PNGs (default) for inspection or embedded PNGs for sharing one file.")]
+    public async Task<CallToolResult> ExportNotes(
+        [Description("Saved conference URL from list_conferences.")] string url,
+        [Description("Absolute path to a new .md file in an existing local folder. Separate PNGs use a new sibling folder.")]
+        string markdownPath, CancellationToken ct,
+        [Description("Saved talk ID from list_talks. Omit for the whole conference.")] string? talkId = null,
+        [Description("True (default) links relative PNG files for direct inspection and reuse. Keep the folder with the Markdown. " +
+            "False embeds PNG data URIs in one larger file for viewers that support inline images.")]
+        bool separatePngs = true)
     {
         if (string.IsNullOrWhiteSpace(markdownPath) || !Path.IsPathFullyQualified(markdownPath)
             || markdownPath[1] != ':' || markdownPath.AsSpan(2).Contains(':')
@@ -131,11 +158,29 @@ public sealed partial class LibraryTools(string folder, Network network)
         var (conference, pages) = db.ReadSnapshot(() => Capture(db, url, talkId));
         var images = $"indicoink-{Guid.NewGuid():N}";
         var dir = Path.Combine(parent, images);
-        Directory.CreateDirectory(dir);
-        var temporary = Path.Combine(dir, "notes.tmp");
+        var temporary = dir + ".tmp";
+        List<ContentBlock> content = [new TextContentBlock { Text = path }];
+        if (separatePngs)
+            Directory.CreateDirectory(dir);
         try
         {
-            using var output = new StringWriter();
+            // Stream large standalone exports one image at a time.
+            await using (var output = new StreamWriter(new FileStream(temporary, FileMode.CreateNew, FileAccess.Write)))
+                await WritePages(output);
+            ct.ThrowIfCancellationRequested();
+            File.Move(temporary, path);
+            return new CallToolResult { Content = content };
+        }
+        catch
+        {
+            File.Delete(temporary);
+            if (separatePngs)
+                Directory.Delete(dir, recursive: true);
+            throw;
+        }
+
+        async Task WritePages(StreamWriter output)
+        {
             await output.WriteLineAsync($"# {Heading(conference.Title)}\n\n{Heading(url)}\n");
             Talk? previous = null;
             string? source = null;
@@ -152,33 +197,39 @@ public sealed partial class LibraryTools(string folder, Network network)
                 if (source != page.Pdf)
                 {
                     source = page.Pdf;
-                    if (source != null && !File.Exists(source))
-                        throw new McpException("Open the annotated slide deck in IndicoInk to cache it, then retry.");
-                    pdf = source == null ? null : await Slides.Open(source);
+                    pdf = source == null ? null : await Slides.TryOpenReference(source);
                 }
-                if (pdf != null && !Slides.HasPage(pdf, page.Number))
-                    throw new McpException($"Slide {page.Number} is outside the cached {pdf.PageCount}-page PDF. Export talk notes in IndicoInk to recover the annotations.");
-                using var stream = pdf == null ? null : await Slides.Render(pdf, page.Number, 1600);
-                using var input = stream?.AsStreamForRead();
-                using var slide = input == null ? null : new Bitmap(input);
-                var image = $"page-{++index:D4}.png";
+                using var slide = await Background(pdf, page.Number);
                 var overflow = new List<string>();
-                await File.WriteAllBytesAsync(Path.Combine(dir, image), Artwork.ExportPng(slide, page.Marks, 1600, overflow), ct);
-                var label = (pdf == null ? "Note page " : "Slide ") + page.Number;
+                var png = Artwork.ExportPng(slide, page.Marks, 1600, overflow);
+                string target;
+                if (separatePngs)
+                {
+                    var image = $"page-{++index:D4}.png";
+                    await File.WriteAllBytesAsync(Path.Combine(dir, image), png, ct);
+                    target = $"{images}/{image}";
+                }
+                else
+                    target = "data:image/png;base64," + Convert.ToBase64String(png);
+
+                var label = (page.Pdf == null ? "Note page " : "Slide ") + page.Number;
                 await output.WriteLineAsync($"### {label}\n");
                 if (page.Pdf == null)
+                {
                     foreach (var tag in NotebookTag.Groups(page.Marks))
                         await output.WriteLineAsync(tag.Markdown() + "\n");
-                await output.WriteLineAsync($"![{label}]({images}/{image})\n{Artwork.FullNotes(overflow)}");
+                }
+                else if (slide == null)
+                {
+                    const string warning = "Missing slide background. Saved ink and typed notes are shown on a blank page.";
+                    await output.WriteLineAsync($"> {warning}\n");
+                    content.Add(new TextContentBlock
+                    {
+                        Text = $"Warning for {page.Talk.Title} (talk {page.Talk.Id}), {label}. {warning}"
+                    });
+                }
+                await output.WriteLineAsync($"![{label}]({target})\n{Artwork.FullNotes(overflow)}");
             }
-            await File.WriteAllTextAsync(temporary, output.ToString(), ct);
-            File.Move(temporary, path);
-            return path;
-        }
-        catch
-        {
-            Directory.Delete(dir, recursive: true);
-            throw;
         }
     }
 

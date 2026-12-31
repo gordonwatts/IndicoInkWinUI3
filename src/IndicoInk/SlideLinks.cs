@@ -117,7 +117,11 @@ internal sealed partial class Workspace
         var destination = await Host.SavePath(name, ext);
         if (destination == null)
             return;
-        await DesktopSave.Download(destination, Host.Net, uri, Links.Event(Book.Event), ct);
+        await Host.WithKey(async () =>
+        {
+            await DesktopSave.Download(destination, Host.Net, uri, Links.Event(Book.Event), ct);
+            return true;
+        });
         Host.Report("Saved " + destination);
     }
 }

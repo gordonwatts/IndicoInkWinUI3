@@ -88,7 +88,10 @@ public sealed partial class Library
                 if (!moved) continue;
                 if (book.IsNotebook && !HasMarks(id, page))
                     ClearBlankReference(id, page);
-                Exec("DELETE FROM edits WHERE book=$p0", id);
+                if (importingSync)
+                    ClearMergedHistory(id);
+                else
+                    Exec("DELETE FROM edits WHERE book=$p0", id);
             }
         }
         return duplicated;

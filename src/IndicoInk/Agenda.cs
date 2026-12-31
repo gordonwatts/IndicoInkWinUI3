@@ -11,40 +11,27 @@ public sealed partial class MainWindow
     private readonly Dictionary<(string Event, string Day), double> agendaOffsets = [];
     private readonly Dictionary<(string Event, string Section), (string Id, double Offset, double Top)> listPositions = [];
     private string? revealTalk;
-    private bool localTime;
+    private (string Event, string Id)? selectedAgendaTalk;
     private string agendaFilter = "All";
 
-    private Talk DisplayTime(Talk source, string zoneId)
-    {
-        if (!localTime || !TimeZoneInfo.TryFindSystemTimeZoneById(zoneId, out var zone))
-            return source;
-        string Convert(string value)
-        {
-            if (
-                !DateTime.TryParse(
-                    value,
-                    System.Globalization.CultureInfo.InvariantCulture,
-                    out var time
-                ) || zone.IsInvalidTime(time)
-            )
-                return value;
-            return TimeZoneInfo
-                .ConvertTime(
-                    DateTime.SpecifyKind(time, DateTimeKind.Unspecified),
-                    zone,
-                    TimeZoneInfo.Local
-                )
-                .ToString("yyyy-MM-dd HH:mm:ss");
-        }
-        return source with { Start = Convert(source.Start), End = Convert(source.End) };
-    }
+    private Talk DisplayTime(Talk source, string zoneId) =>
+        new AgendaClock(zoneId, Prefs.LocalAgendaTime).Display(source);
 
     private FrameworkElement AgendaPage(string name)
     {
         var ev = conference!;
         var bookmarks = Db.Bookmarks(ev.Url);
         var counts = Db.Counts(ev.Url);
-        var displayTalks = ev.Talks.Select(t => DisplayTime(t, ev.Zone)).ToList();
+        var clock = new AgendaClock(ev.Zone, Prefs.LocalAgendaTime);
+        var zoneLabel = Caption(clock.Label);
+        var unavailable = new HashSet<string>();
+        Talk Project(Talk original)
+        {
+            var result = clock.Display(original, out var failed);
+            if (failed) unavailable.Add(original.Id);
+            return result;
+        }
+        var displayTalks = ev.Talks.Select(Project).ToList();
         var days = displayTalks.Select(t => t.Day).Distinct().Order().ToList();
         if (!days.Contains(day))
             day = days.FirstOrDefault() ?? "";
@@ -109,6 +96,7 @@ public sealed partial class MainWindow
             void Reveal(Talk t)
             {
                 day = t.Day;
+                selectedAgendaTalk = (ev.Url, t.Id);
                 revealTalk = t.Id;
                 agendaFilter = "All";
                 Show("Agenda");
@@ -141,6 +129,7 @@ public sealed partial class MainWindow
                 var lines = Column();
                 lines.Spacing = 2;
                 if (when.Trim().Length > 0) lines.Children.Add(Label(when, 16));
+                if (unavailable.Contains(t.Id)) lines.Children.Add(Caption(clock.FallbackLabel));
                 var heading = Label(t.Title, 15);
                 heading.FontWeight = Microsoft.UI.Text.FontWeights.SemiBold;
                 lines.Children.Add(heading);
@@ -221,6 +210,8 @@ public sealed partial class MainWindow
                 g.RowDefinitions.Add(new() { Height = GridLength.Auto });
                 g.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
                 g.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+                if (name == "Agenda")
+                    g.GotFocus += (_, _) => selectedAgendaTalk = (ev.Url, t.Id);
                 g.Children.Add(card);
                 Grid.SetColumn(actions, 1);
                 g.Children.Add(actions);
@@ -235,7 +226,7 @@ public sealed partial class MainWindow
                 };
                 if (name == "Agenda" && !linked && slideCount > 1)
                 {
-                    var picker = DeckPicker(t, DefaultDeck(t), $"{slideCount} slide decks");
+                    var picker = DeckPicker(t, null, $"{slideCount} slide decks");
                     Grid.SetRow(picker, 2);
                     Grid.SetColumnSpan(picker, 2);
                     g.Children.Add(picker);
@@ -417,6 +408,9 @@ public sealed partial class MainWindow
             };
             results.Content = schedule;
         }
+        Task Bulk(CancellationToken ct) => DownloadTalks(ev, displayTalks,
+            AgendaQuery.Select(displayTalks, name, day, agendaFilter, query, bookmarks, counts.Keys), ct);
+
         var top = Column();
         if (name == "Agenda") AddCopyReview(top, ev);
         if (name == "Agenda" && slideOrigins.Count > 0)
@@ -426,11 +420,22 @@ public sealed partial class MainWindow
             var zone = new ComboBox
             {
                 ItemsSource = new[] { "Event time", "Local time" },
-                SelectedIndex = localTime ? 1 : 0,
+                SelectedIndex = clock.UsesLocal ? 1 : 0,
             };
             zone.SelectionChanged += (_, _) =>
             {
-                localTime = zone.SelectedIndex == 1;
+                if (zone.SelectedIndex < 0 || !clock.CanConvert) return;
+                Prefs = Prefs with { LocalAgendaTime = zone.SelectedIndex == 1 };
+                SavePrefs();
+                var visible = AgendaQuery.Select(displayTalks, name, day, agendaFilter, query, bookmarks, counts.Keys);
+                var id = selectedAgendaTalk is { } selection && selection.Event == ev.Url
+                    && visible.Any(t => t.Id == selection.Id) ? selection.Id : visible.FirstOrDefault()?.Id;
+                var nextClock = new AgendaClock(ev.Zone, Prefs.LocalAgendaTime);
+                if (nextClock.Follow(ev.Talks, id) is { } target)
+                {
+                    day = target.Day;
+                    revealTalk = target.Id;
+                }
                 Show("Agenda");
             };
             var filter = new ComboBox
@@ -444,7 +449,7 @@ public sealed partial class MainWindow
                 Populate();
             };
             Named(zone, "Time zone");
-            zone.IsEnabled = TimeZoneInfo.TryFindSystemTimeZoneById(ev.Zone, out _);
+            zone.IsEnabled = clock.CanConvert;
             Named(filter, "Agenda filter");
             Named(dates, "Conference day");
             var previous = IconButton(Symbol.Back, "Previous day", () => dates.SelectedIndex--);
@@ -463,7 +468,7 @@ public sealed partial class MainWindow
             DayButtons();
             var summary = Command("Latest agenda changes…", () => ShowAgendaChanges(ev.Url));
             var source = More("Conference actions",
-                Command("Refresh agenda", () => RefreshAgenda(ev.Url)),
+                Command(AgendaSource.RefreshLabel(ev), () => RefreshAgenda(ev.Url)),
                 Command("Download talks", () => Run(Bulk)),
                 Command("Export event notes…", () => Run(ct => Export(null, ct))),
                 Command("Open event in browser", () => Run(_ => Launch(ev.Url))),
@@ -476,8 +481,8 @@ public sealed partial class MainWindow
                 };
             source.Content = "Event actions  ▾";
             top.Spacing = 5;
-            top.Children.Add(Caption(string.Join("  ·  ", new[] { ev.Dates,
-                localTime ? TimeZoneInfo.Local.StandardName : ev.Zone }.Where(v => v.Length > 0))));
+            top.Children.Add(Caption(string.Join("  ·  ", new[] { AgendaSource.Indicator(ev), ev.Dates,
+                clock.Label }.Where(v => v.Length > 0))));
             // Reserve both arrows before measuring the potentially long annotated date.
             var dayPicker = new Grid { ColumnSpacing = 8 };
             dayPicker.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
@@ -505,6 +510,7 @@ public sealed partial class MainWindow
         }
         else
             top.Children.Add(Btn("Export event notes…", () => Run(ct => Export(null, ct))));
+        if (name != "Agenda") top.Children.Add(zoneLabel);
         Populate();
         refreshSyncedPage = () =>
         {
@@ -519,7 +525,10 @@ public sealed partial class MainWindow
             title.Text = name + " · " + ev.Title;
             bookmarks = Db.Bookmarks(ev.Url);
             counts = Db.Counts(ev.Url);
-            displayTalks = ev.Talks.Select(t => DisplayTime(t, ev.Zone)).ToList();
+            clock = new AgendaClock(ev.Zone, Prefs.LocalAgendaTime);
+            zoneLabel.Text = clock.Label;
+            unavailable.Clear();
+            displayTalks = ev.Talks.Select(Project).ToList();
             Populate((results.Content as ScrollViewer)?.VerticalOffset ?? 0);
         };
         return Sections(top, results);
@@ -554,18 +563,35 @@ public sealed partial class MainWindow
         }, "Opening linked agenda…");
     }
 
-    internal DropDownButton DeckPicker(Talk talk, Material? selected, string caption)
+    internal DropDownButton DeckPicker(Talk talk, Material? viewing, string caption)
     {
         var menu = new MenuFlyout();
-        foreach (var deck in talk.Materials.Where(m => m.IsSlide))
+        menu.Opening += (_, _) =>
         {
-            var option = new RadioMenuFlyoutItem { Text = deck.ToString(), IsChecked = selected?.Url == deck.Url };
-            option.Click += (_, _) =>
+            menu.Items.Clear();
+            var preferred = DefaultDeck(talk)?.Url;
+            foreach (var deck in talk.Materials.Where(m => m.IsSlide))
             {
-                if (viewer?.Book.Deck != deck.Url || viewer.Talk.Id != talk.Id) SwitchWorkspace(talk, deck);
-            };
-            menu.Items.Add(option);
-        }
+                var label = (deck.Url == preferred ? "Default deck · " : "") + deck;
+                var option = Command(label, () => SwitchWorkspace(talk, deck));
+                if (deck.Url == viewing?.Url)
+                {
+                    option.Icon = new SymbolIcon(Symbol.Accept);
+                    option.IsEnabled = false;
+                }
+                menu.Items.Add(option);
+            }
+            if (viewing != null && viewing.Url != preferred)
+            {
+                menu.Items.Add(new MenuFlyoutSeparator());
+                menu.Items.Add(Command("Set as default", () => Run(_ =>
+                {
+                    Db.Select(new(conference!.Url, talk.Id, viewing.Url));
+                    Report("Default deck · " + viewing);
+                    return Task.CompletedTask;
+                })));
+            }
+        };
         return Named(new DropDownButton
         {
             Content = new TextBlock { Text = caption, TextTrimming = TextTrimming.CharacterEllipsis },
@@ -573,29 +599,23 @@ public sealed partial class MainWindow
         }, "Choose slide deck for " + talk.Title);
     }
 
-    internal Material? DefaultDeck(Talk t)
-    {
-        var decks = t
-            .Materials.Where(m => m.IsSlide)
-            .OrderBy(m => m.Archived)
-            .ThenBy(m => m.IsPowerPoint)
-            .ToList();
-        var choice = Db.Selection(conference!.Url, t.Id);
-        return decks.FirstOrDefault(m => m.Url == choice) ?? decks.FirstOrDefault();
-    }
+    internal Material? DefaultDeck(Talk t) => Db.DefaultDeck(conference!.Url, t);
 
     private void Details(Talk t, double restore = 0, bool revealDefault = false)
     {
         talk = t;
         title.Text = t.Title;
         var ev = conference!;
+        selectedAgendaTalk = (ev.Url, t.Id);
+        var clock = new AgendaClock(ev.Zone, Prefs.LocalAgendaTime);
+        var shown = clock.Display(ev.Talks.FirstOrDefault(item => item.Id == t.Id) ?? t, out var failed);
         var marked = Db.Bookmarks(ev.Url).Contains(t.Id);
         var panel = Column(
             Btn("‹ Back to " + section, () => Show(section)),
             Label(
                 string.Join(
                     "   ·   ",
-                    new[] { t.Start, t.Session, t.Room, t.Speaker }.Where(s => s.Length > 0)
+                    new[] { shown.Start, failed ? clock.FallbackLabel : clock.Label, t.Session, t.Room, t.Speaker }.Where(s => s.Length > 0)
                 ),
                 16
             ),
@@ -608,6 +628,7 @@ public sealed partial class MainWindow
         );
         if (t.LinkedAgenda.Length > 0 || t.Id.StartsWith("session/"))
             panel.Children.Add(Btn("Open linked agenda", () => OpenLinkedAgenda(t)));
+        panel.Children.Add(TalkSyncWarning(ev.Url, t));
         if (t.Archived)
             panel.Children.Add(
                 Label(
@@ -617,7 +638,7 @@ public sealed partial class MainWindow
         panel.Children.Add(Label("Slide materials", 20));
         var selected = DefaultDeck(t)?.Url;
         if (t.Materials.Count(m => m.IsSlide) > 1)
-            panel.Children.Add(Caption("Open slides makes that deck the default after it opens. Set as default changes the deck without opening it."));
+            panel.Children.Add(Caption("Opening slides keeps the default deck. Choose Set as default to change which deck opens from the talk title."));
         foreach (var m in t.Materials.OrderByDescending(m => m.Url == selected))
         {
             var b = new Book(ev.Url, t.Id, m.Url);
@@ -644,11 +665,14 @@ public sealed partial class MainWindow
                 })));
             if (m.IsSlide && File.Exists(Db.CachePath(b)))
                 actions.Children.Add(
-                    Btn("Check for updated slides", () => Run(ct => CheckVersion(b, m, ct)))
+                    Btn("Check for updated slides", () => Run(ct => WithSlideRecovery(t, m, b, ct, () => CheckVersion(b, m, ct, t))))
                 );
-            actions.Children.Add(Btn("Open URL", () => Run(_ => Launch(m.Url))));
+            actions.Children.Add(Btn(m.IsGoogle ? "Open original in browser" : "Open URL",
+                () => Run(_ => Launch(m.Url))));
             actions.Children.Add(Btn("Copy URL", () => Copy(m.Url)));
             var versions = Column(materialHeading, actions);
+            if (m.IsGoogle)
+                versions.Children.Insert(1, Caption("Google Slides · IndicoInk opens a PDF snapshot. Changes to the original won’t appear until you check for updated slides."));
             foreach (var prior in Db.AnnotatedVersions(b)
                 .Where(v => v.Version != Db.CachedVersion(b) || !File.Exists(Db.CachePath(v))))
             {
@@ -659,7 +683,7 @@ public sealed partial class MainWindow
                 var count = pages == 1 ? "1 annotated page" : $"{pages} annotated pages";
                 var status = available ? $"Local PDF dated {date:d}" : "Original PDF unavailable";
                 versions.Children.Add(Label($"{versionLabel} · {count} · {status}"));
-                var options = Tools(Btn(available ? "Open saved version" : "Open ink and text",
+                var options = Tools(Btn(available ? OpenMarked : OpenInk,
                     () => Run(ct => OpenWorkspace(t, m, ct, prior.Version, !available))));
                 if (!available && prior.Version != Book.UnknownVersion)
                     options.Children.Add(Btn("Try downloading this version",
@@ -679,7 +703,7 @@ public sealed partial class MainWindow
         };
     }
 
-    private async Task CheckVersion(Book book, Material m, CancellationToken ct)
+    private async Task CheckVersion(Book book, Material m, CancellationToken ct, Talk? details = null)
     {
         var current = Db.CachePath(book);
         if (!File.Exists(current))
@@ -696,25 +720,53 @@ public sealed partial class MainWindow
                 Report("The cached slides are current.");
                 return;
             }
+            var selected = Db.CachedVersion(book);
+            if (selected != null && original != selected)
+                throw new InvalidDataException("The cached PDF differs from the selected version. Your annotations are unchanged.");
             var annotated = Db.Pages(Db.Open(book)).Count;
-            if (
-                annotated > 0
-                && !await Dialog(
-                    "Use updated slides?",
-                    Label($"Use the new PDF without moving your notes? The earlier PDF and its {annotated} annotated page(s) will remain in Materials and details under Open saved version."),
-                    "Use updated slides",
-                    "Keep current slides"
-                )
-            )
+            var transfer = new CheckBox { Content = "Copy annotations to uniquely matching slides", IsChecked = false };
+            if (annotated > 0 && !await Dialog("Use updated slides?",
+                Column(Label($"The original PDF and its {annotated} annotated page(s) will remain available under {OpenMarked}."),
+                    transfer, Caption("Only slides with the same size and identical rendering in both decks qualify. Changed or repeated slides and pages that already have notes need review.")),
+                "Use updated slides", "Keep current slides"))
             {
                 Report("Kept the annotated copy.");
                 return;
             }
+            Dictionary<int, int>? matches = null;
+            if (transfer.IsChecked == true)
+            {
+                Report("Comparing slides…");
+                matches = await SlideMatching.Compare(current, candidate, ct);
+            }
             ct.ThrowIfCancellationRequested();
-            if (Db.CachedVersion(book) == null)
+            if (selected == null)
                 Db.BindCachedBook(book, current, original, adoptLegacy: true);
-            Db.BindCachedBook(book, candidate, digest);
-            Report("Updated cached slides.");
+            var update = Db.ReplaceSlides(book, original, candidate, digest, matches);
+            // Adopting a pre-versioned cache copies its file. Remove that duplicate
+            // only after success, unless sync still owns unversioned annotations.
+            if (selected == null && !Db.AnnotatedVersions(book).Any(v => v.Version == Book.UnknownVersion))
+            {
+                try { File.Delete(current); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                    update = update with { CleanupPending = true };
+                }
+            }
+            var summary = "Updated cached slides.";
+            if (matches != null)
+            {
+                summary += $" Copied annotations from {update.Copied} page(s).";
+                if (update.Review.Count > 0)
+                    summary += " Review these original pages without a unique, empty match: " + string.Join(", ", update.Review) + ".";
+            }
+            if (update.CleanupPending) summary += " Could not remove the unused old PDF.";
+            Report(summary);
+            if (details != null) Details(details);
+            var prior = Db.AnnotatedVersions(book).Where(v => v.Version != digest).ToList();
+            if (prior.Count > 0 && conference?.Url == book.Event &&
+                (details ?? conference.Talks.FirstOrDefault(t => t.Id == book.Talk)) is { } source)
+                await Recovery(source, m, prior, "Updated slides", summary, ct);
         }
         finally
         {
@@ -722,15 +774,35 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task Bulk(CancellationToken ct)
+    private async Task DownloadTalks(Conference ev, List<Talk> displayTalks, List<Talk> displayed, CancellationToken ct)
     {
-        var ev = conference!;
-        var batch = new DownloadBatch(ev);
         var version = navigationVersion;
+        var choices = DownloadBatch.Choices(ev, displayTalks, day, displayed, Db.AvailableOffline);
+        var scope = new ComboBox
+        {
+            Header = "Presentations",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            ItemsSource = new[] { "Entire conference", "Current day", "Currently displayed talks" }
+                .Select((name, i) => $"{name} ({choices[i].Total})").ToArray(),
+            SelectedIndex = agendaFilter == "All" ? 0 : 2,
+        };
+        var summaryText = Label(choices[scope.SelectedIndex].Summary);
+        scope.SelectionChanged += (_, _) =>
+        {
+            if (scope.SelectedIndex >= 0) summaryText.Text = choices[scope.SelectedIndex].Summary;
+        };
+        if (!await Dialog("Download talks", Column(scope, summaryText), "Download") || scope.SelectedIndex < 0)
+            return;
+        var batch = choices[scope.SelectedIndex];
         while (version == navigationVersion)
         {
-            var failures = await batch.Attempt(job => WithKey(() =>
-                Decks.Fetch(new(ev.Url, job.Talk.Id, job.Deck.Url), job.Deck, ct)), Report, ct);
+            var failures = await batch.Attempt(async job =>
+            {
+                var book = new Book(ev.Url, job.Talk.Id, job.Deck.Url);
+                await WithKey(() => Decks.Fetch(book, job.Deck, ct));
+                if (!Db.AvailableOffline(book))
+                    throw new IOException("The cached PDF cannot be read. Update the slides from talk details.");
+            }, Report, ct);
             if (version != navigationVersion) return;
             if (failures.Count == 0)
             {
@@ -749,8 +821,16 @@ public sealed partial class MainWindow
         }
     }
 
-    private async Task OpenWorkspace(Talk t, Material? material, CancellationToken ct,
+    private Task OpenWorkspace(Talk t, Material? material, CancellationToken ct,
         string? documentVersion = null, bool annotationsOnly = false, NotebookAnchor? tag = null)
+    {
+        Task Open() => OpenReader(t, material, ct, documentVersion, annotationsOnly, tag);
+        return material == null || annotationsOnly ? Open()
+            : WithSlideRecovery(t, material, new(conference!.Url, t.Id, material.Url), ct, Open);
+    }
+
+    private async Task OpenReader(Talk t, Material? material, CancellationToken ct,
+        string? documentVersion, bool annotationsOnly, NotebookAnchor? tag)
     {
         var ev = conference!;
         var version = navigationVersion;
@@ -779,7 +859,8 @@ public sealed partial class MainWindow
                         downloadBar.Value = Math.Min(1, (double)p.Bytes / p.Total.Value);
                         downloadBar.Visibility = Visibility.Visible;
                     }
-                    Report($"Downloading {material.Title} · {amount} MB");
+                    var message = material.IsGoogle ? Slides.GoogleDownload : $"Downloading {material.Title}";
+                    Report($"{message} · {amount} MB");
                 });
                 long last = 0;
                 try
@@ -825,8 +906,8 @@ public sealed partial class MainWindow
         }
         viewer?.Dispose();
         viewer = next;
-        if (material != null && documentVersion == null) Db.Select(b);
         talk = t;
+        selectedAgendaTalk = (conference!.Url, t.Id);
         reader.Children.Clear();
         reader.Children.Add(next.Root);
         nav.Visibility = Visibility.Collapsed;
@@ -865,15 +946,15 @@ public sealed partial class MainWindow
 
     private FrameworkElement SettingsPage()
     {
+        void OpenDataFolder() => Run(async _ =>
+        {
+            if (!await Launcher.LaunchFolderPathAsync(Db.Folder))
+                Report("Could not open the folder. " + Db.Folder);
+        });
         var local = Column(
             Label("Local data", 20),
             Label(Db.Folder),
-            Btn("Open data folder", () =>
-                Run(async _ =>
-                {
-                    await Launcher.LaunchFolderPathAsync(Db.Folder);
-                })
-            )
+            Btn("Open data folder", OpenDataFolder)
         );
         var logging = new ToggleSwitch
         {
@@ -886,6 +967,10 @@ public sealed partial class MainWindow
             SavePrefs();
         };
         local.Children.Add(logging);
+        local.Children.Add(Caption(
+            $"Records error types and timestamps in {DiagnosticLog.FileName} on this device to help diagnose problems. " +
+            "No diagnostic information is automatically sent anywhere."));
+        local.Children.Add(Btn("Open log folder", OpenDataFolder));
         var p = Column(Surface(local, 12), SyncSettings(), McpSettings());
         var palette = Tools();
         for (var i = 0; i < Prefs.Colors.Length; i++)
@@ -921,51 +1006,82 @@ public sealed partial class MainWindow
         };
         var secret = new PasswordBox { Header = "API key" };
         var savedKeys = Column();
-        string[] targets = [];
+        SavedKeys targets = new([]);
         var endpoint = new TextBox { Header = "Responses API base URL", Text = Prefs.Endpoint };
         var siteStatus = Caption("");
         var keyStatus = Caption("");
-        var endpointStatus = Caption("");
+        var endpointStatus = Column();
         var modelStatus = Caption("");
-        void ShowKey(TextBlock status, string key) =>
-            status.Text = targets.Contains(key, StringComparer.OrdinalIgnoreCase)
-                ? "API key saved on this device." : "No API key saved on this device.";
+        var token = new PasswordBox();
+        Grid SavedRow(string target, bool ai)
+        {
+            var address = ai ? SavedKeys.Service(target) : target;
+            var kind = ai ? "AI API key" : "Indico API key";
+            var row = new Grid { ColumnSpacing = 8 };
+            row.ColumnDefinitions.Add(new() { Width = new GridLength(1, GridUnitType.Star) });
+            row.ColumnDefinitions.Add(new() { Width = GridLength.Auto });
+            var name = Label(address);
+            name.TextWrapping = TextWrapping.NoWrap;
+            name.TextTrimming = TextTrimming.CharacterEllipsis;
+            ToolTipService.SetToolTip(name, address);
+            row.Children.Add(name);
+            var delete = Named(Btn("Delete", () => Run(async _ =>
+            {
+                if (!await Dialog($"Delete saved {kind}?", $"Remove the key for {address} from Windows Credential Manager on this device?", "Delete"))
+                    return;
+                Credentials.Delete(target);
+                RefreshKeys();
+                Report($"Removed the {kind} for {address} from this device.");
+            })), $"Delete {kind} for {address}");
+            Grid.SetColumn(delete, 1);
+            row.Children.Add(delete);
+            return row;
+        }
         void CheckSite()
         {
             var site = Links.Https(origin.Text.Trim());
             if (site == null)
                 siteStatus.Text = origin.Text.Length == 0 ? "" : "Enter an HTTPS site.";
             else
-                ShowKey(siteStatus, site.GetLeftPart(UriPartial.Authority));
+                siteStatus.Text = targets.HasSite(site.GetLeftPart(UriPartial.Authority))
+                    ? "Saving will replace the key for this site." : "No key saved for this site.";
         }
         void CheckEndpoint()
         {
             var url = Links.Web(endpoint.Text.Trim());
-            if (url == null)
-                endpointStatus.Text = "Enter an HTTPS or loopback endpoint.";
-            else
-                ShowKey(endpointStatus, WebAgenda.Key(Prefs with { Endpoint = url.AbsoluteUri }));
+            var current = url == null ? null : targets.ForEndpoint(url);
+            endpointStatus.Children.Clear();
+            endpointStatus.Children.Add(Caption(url == null ? "Enter an HTTPS or loopback endpoint."
+                : current == null ? "No AI API key saved for this service on this device."
+                : "AI API key saved for this service on this device."));
+            if (current != null)
+                endpointStatus.Children.Add(SavedRow(current, true));
+            token.Header = current == null ? "AI API key" : "Replace AI API key (leave blank to keep the saved key)";
+            var others = Column();
+            foreach (var service in targets.Services)
+                if (service != current)
+                    others.Children.Add(SavedRow(service, true));
+            if (others.Children.Count != 0)
+                endpointStatus.Children.Add(new Expander { Header = "Keys for other AI services", Content = others,
+                    HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch });
         }
         void RefreshKeys()
         {
-            targets = Credentials.Targets();
+            targets = new(Credentials.Targets());
             savedKeys.Children.Clear();
-            foreach (var key in targets)
-                savedKeys.Children.Add(Tools(Label(key), Btn("Delete key", () =>
-                    Run(async _ =>
-                    {
-                        if (await Dialog("Delete saved key?", key, "Delete"))
-                        {
-                            Credentials.Delete(key);
-                            RefreshKeys();
-                        }
-                    }))));
+            savedKeys.Children.Add(Caption(targets.Sites.Length == 0
+                ? "No Indico API keys saved on this device."
+                : "Indico API keys saved in Windows Credential Manager on this device"));
+            foreach (var site in targets.Sites)
+                savedKeys.Children.Add(SavedRow(site, false));
             CheckSite();
             CheckEndpoint();
         }
         origin.TextChanged += (_, _) => CheckSite();
         endpoint.TextChanged += (_, _) => CheckEndpoint();
         secret.PasswordChanged += (_, _) => keyStatus.Text = "";
+        keys.Children.Add(savedKeys);
+        keys.Children.Add(Label("Add or replace an Indico API key", 16));
         keys.Children.Add(origin);
         keys.Children.Add(siteStatus);
         keys.Children.Add(secret);
@@ -989,13 +1105,14 @@ public sealed partial class MainWindow
                     }
                     Credentials.Save(site, secret.Password.Trim());
                     secret.Password = "";
+                    origin.Text = "";
                     RefreshKeys();
                     Report("Key saved to Windows Credential Manager.");
                     return Task.CompletedTask;
                 })
             )
         );
-        keys.Children.Add(savedKeys);
+
         RefreshKeys();
         var extraction = Column();
         p.Children.Add(new Expander { Header = "Webpage agenda extraction", Content = extraction,
@@ -1008,7 +1125,7 @@ public sealed partial class MainWindow
             ItemsSource = new[] { "none", "low", "medium", "high", "xhigh", "max" },
             SelectedItem = Prefs.Effort,
         };
-        var token = new PasswordBox { Header = "API key (leave blank to keep the saved key)" };
+
         foreach (var c in new FrameworkElement[] { endpoint, endpointStatus, model, modelStatus, effort, token })
             extraction.Children.Add(c);
         extraction.Children.Add(
@@ -1047,6 +1164,12 @@ public sealed partial class MainWindow
                 })
             )
         );
+        extraction.Children.Add(Btn("Restore AI confirmation prompts", () =>
+        {
+            Prefs = Prefs with { TrustedAgendaServices = [] };
+            SavePrefs();
+            Report("IndicoInk will ask before sending agendas to any AI service.");
+        }));
         p.MaxWidth = 720;
         p.HorizontalAlignment = HorizontalAlignment.Left;
         return Scroll(p);
