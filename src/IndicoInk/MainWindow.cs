@@ -884,13 +884,15 @@ public sealed partial class MainWindow : Window
                 }
             }
             var removed = new List<string>();
+            var copies = new List<SplitCopies>();
             next = await OnSyncDatabase(db =>
                 refresh && saved != null && db.Get(saved.Url) == null
-                    ? null : db.SaveFetched(next!, refresh, DateTimeOffset.UtcNow, removed), ct);
+                    ? null : db.SaveFetched(next!, refresh, DateTimeOffset.UtcNow, removed, copies), ct);
             if (next == null)
                 return;
             ScheduleFolderSync();
             await ShowAgendaRemovals(next, removed);
+            if (await ReviewSplitCopies(next, copies)) return;
             if (refresh && (conference?.Url != next.Url || section != "Agenda" || viewer != null))
             {
                 if (conference?.Url == next.Url)

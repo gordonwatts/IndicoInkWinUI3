@@ -248,7 +248,9 @@ public sealed partial class Library : IDisposable
         }
     }
 
-    public Conference Save(Conference incoming)
+    public Conference Save(Conference incoming) => Save(incoming, null);
+
+    private Conference Save(Conference incoming, List<SplitCopies>? copies)
     {
         var old = Get(incoming.Url);
         var fresh = incoming.Talks.ToDictionary(t => t.Id);
@@ -313,7 +315,11 @@ public sealed partial class Library : IDisposable
             // Replaying that migration on receipt could revive a copy the user already deleted.
             if (!importingSync)
                 foreach (var (source, owners) in splits)
-                    SplitTalk(merged.Url, source, owners);
+                {
+                    var duplicated = SplitTalk(merged.Url, source, owners);
+                    if (duplicated.Count > 0)
+                        copies?.Add(new(old!.Talks.First(t => t.Id == source), duplicated));
+                }
             if (!importingSync && SyncConnection != null)
             {
                 Exec("DELETE FROM sync_hidden WHERE event=$p0", merged.Url);

@@ -412,6 +412,7 @@ public sealed partial class MainWindow
             AgendaQuery.Select(displayTalks, name, day, agendaFilter, query, bookmarks, counts.Keys), ct);
 
         var top = Column();
+        if (name == "Agenda") AddCopyReview(top, ev);
         if (name == "Agenda" && slideOrigins.Count > 0)
             top.Children.Add(Btn("‹ Back to slide", ReturnToSlide));
         if (name == "Agenda")
