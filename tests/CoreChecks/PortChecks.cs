@@ -162,7 +162,7 @@ internal static class PortChecks
         check(prompts.Count == 8 && handler.Requests == 12, "consent remembered on refresh covers opening");
     }
 
-    private sealed class ExtractionHandler : HttpMessageHandler
+    internal sealed class ExtractionHandler : HttpMessageHandler
     {
         internal bool FailOnce;
         internal bool UsedToken;
