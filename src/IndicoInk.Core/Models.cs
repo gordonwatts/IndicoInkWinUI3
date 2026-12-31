@@ -16,7 +16,12 @@ public sealed record Conference(
     string Zone,
     List<Talk> Talks,
     bool Web = false
-);
+)
+{
+    // Read at fetch time only. Local refresh history is not a synced agenda edit.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public DateTimeOffset? FetchedEnd { get; init; }
+}
 
 public sealed record Talk(
     string Id,

@@ -240,6 +240,7 @@ finally
 {
     Directory.Delete(dir, true);
 }
+await AgendaUpdateChecks.Run(Check);
 var handler = new RedirectHandler();
 await RedirectedAgendaChecks.Run(Check);
 var network = new Network(s => "indp_test", handler);

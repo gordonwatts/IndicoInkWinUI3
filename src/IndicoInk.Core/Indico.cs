@@ -200,7 +200,11 @@ public static class Indico
                 .Where(s => s.Length > 0)
                 .Distinct()
         );
-        return new(url.AbsoluteUri, ev.Str("title"), dates, zone, talks.Values.ToList());
+        return new(url.AbsoluteUri, ev.Str("title"), dates, zone, talks.Values.ToList())
+        {
+            FetchedEnd = AgendaUpdate.End(ev["endDate"].Str("date"), ev["endDate"].Str("time"),
+                First(ev["endDate"].Str("tz"), zone))
+        };
     }
 }
 

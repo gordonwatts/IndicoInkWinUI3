@@ -290,6 +290,7 @@ public sealed partial class MainWindow : Window
             libraryLoad?.Cancel();
             running?.Cancel();
             refreshing?.Cancel();
+            openingRefresh?.Cancel();
             viewer?.Dispose();
             if (preferencesPending)
                 Db.Setting("preferences", Prefs);
@@ -795,6 +796,7 @@ public sealed partial class MainWindow : Window
         if (refreshing != null)
             return;
         using var cts = new CancellationTokenSource();
+        openingRefresh?.Cancel();
         refreshing = cts;
         cancel.Visibility = Visibility.Visible;
         try
@@ -827,6 +829,7 @@ public sealed partial class MainWindow : Window
     {
         var url = Links.Web(value.Trim())
             ?? throw new InvalidDataException("Enter an HTTPS conference URL.");
+        openingRefresh?.Cancel();
         var eventUrl = Links.Event(url.AbsoluteUri);
         var saved = await OnSyncDatabase(db =>
             AgendaSource.Saved(db, url, eventUrl), ct);
@@ -870,7 +873,8 @@ public sealed partial class MainWindow : Window
                 }
             }
             next = await OnSyncDatabase(db =>
-                refresh && saved != null && db.Get(saved.Url) == null ? null : db.Save(next!), ct);
+                refresh && saved != null && db.Get(saved.Url) == null
+                    ? null : db.SaveFetched(next!, refresh, DateTimeOffset.UtcNow), ct);
             if (next == null)
                 return;
             ScheduleFolderSync();
@@ -911,6 +915,8 @@ public sealed partial class MainWindow : Window
         if (target.Notice != null) Report(target.Notice);
         if (target is { Talk: { } owner, Deck: { } deck })
             await OpenWorkspace(owner, deck, ct);
+        if (!refresh && saved != null && refreshing == null)
+            RefreshOnOpen(saved);
     }
 
     private async Task<IndicoFailureChoice> ChooseIndicoFallback(string reason)
