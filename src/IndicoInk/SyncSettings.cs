@@ -120,9 +120,19 @@ public sealed partial class MainWindow
                 + "People with write access can change or delete them. Shared deletions also remove "
                 + "matching local conferences when you join. Only use a folder you trust."),
             Label("PDFs, API keys, settings and reading position stay on this device."));
+        details.Children.Add(new Expander
+        {
+            Header = "How conflicting edits are handled",
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+            Content = Label("If two devices edit the same typed note at once, IndicoInk may keep both copies for review. " +
+                "Notebook pages can change position. If one device adds a bookmark while another removes it, the bookmark stays. " +
+                "Merging changes can clear Undo history in the affected notebook or slide deck to protect edits from other devices."),
+        });
+        var previewPanel = Scroll(details);
+        previewPanel.MaxHeight = Math.Max(120, root.ActualHeight * .55);
         ct.ThrowIfCancellationRequested();
         if (!await Dialog(create ? "Create a shared library?" : "Join this shared library?",
-                details, create ? "Create and sync" : "Join and sync"))
+                previewPanel, create ? "Create and sync" : "Join and sync"))
             return;
         ct.ThrowIfCancellationRequested();
         if (preview.UpgradeRequired && !await ConfirmSyncUpgrade(folder.Path, preview.Workspace, ct))
@@ -328,6 +338,7 @@ public sealed partial class MainWindow
                     syncFailures = 0;
                 }
                 UpdateSyncCaption();
+                if (changed > 0) UpdateReviewNotice();
                 if (changed > 0)
                 {
                     if (eventUrl != null && conference?.Url == eventUrl)

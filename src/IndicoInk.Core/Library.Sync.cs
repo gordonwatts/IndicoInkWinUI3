@@ -22,6 +22,11 @@ public sealed partial class Library
             PRIMARY KEY(book,page,id)
         );
         CREATE INDEX IF NOT EXISTS sync_marks_entity ON sync_marks(book,entity);
+        CREATE TABLE IF NOT EXISTS sync_reviews(
+            book INTEGER REFERENCES books ON DELETE CASCADE, entity TEXT, ticket TEXT UNIQUE,
+            PRIMARY KEY(book,entity)
+        );
+        CREATE TABLE IF NOT EXISTS sync_lost_undo(book INTEGER PRIMARY KEY REFERENCES books ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS sync_hidden(event TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS sync_generations(event TEXT PRIMARY KEY, generation INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_retired(id TEXT PRIMARY KEY, cleanup TEXT NOT NULL);
@@ -387,6 +392,7 @@ public sealed partial class Library
             Exec("DELETE FROM marks WHERE book=$p0 AND page=$p1 AND id=$p2", id, page, mark);
         Exec("DELETE FROM sync_marks WHERE book=$p0 AND entity=$p1", id, entity);
         var used = new HashSet<string>();
+        var typedCopies = 0;
         foreach (var group in heads.Where(h => h.Value != null).GroupBy(h => h.Value))
         {
             var head = group.First();
@@ -394,11 +400,15 @@ public sealed partial class Library
             if (!used.Add(display))
                 display = "sync-" + head.Id.ToString("N");
             var mark = Parse<Mark>(head.Value!) with { Id = display };
+            if (mark.Text != null) typedCopies++;
             Exec("INSERT OR REPLACE INTO marks VALUES($p0,$p1,$p2,$p3)", id, page, display, Json(mark));
             MapMark(id, page, display, entity, group.Select(h => h.Id).ToArray());
         }
-        // Undoing a pre-merge snapshot could silently erase edits from another device.
-        Exec("DELETE FROM edits WHERE book=$p0", id);
+        if (typedCopies > 1)
+            Exec("INSERT OR REPLACE INTO sync_reviews VALUES($p0,$p1,$p2)", id, entity, Guid.NewGuid().ToString("N"));
+        else if (previous.Count > 1)
+            Exec("DELETE FROM sync_reviews WHERE book=$p0 AND entity=$p1", id, entity);
+        ClearMergedHistory(id);
     }
 
     private Book BookFor(long id) =>

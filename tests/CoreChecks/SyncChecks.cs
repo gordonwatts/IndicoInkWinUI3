@@ -324,6 +324,8 @@ internal static class SyncChecks
                 "a notebook reference retains the original slide version");
 
             var leftNote = Note("Tablet's offline page");
+            check(!laptop.HasNoteReviews() && !laptop.UndoClearedBySync(laptop.Open(original)),
+                "routine sync leaves an empty history unexplained and raises no duplicate review");
             var rightNote = Note("Laptop's offline page");
             foreach (var (device, text, page) in new[] { (reopened, "Tablet text", leftNote), (laptop, "Laptop text", rightNote) })
             {
@@ -357,6 +359,15 @@ internal static class SyncChecks
                 check(device.ConferenceHistory().Single().LastAnnotated == latestEdit,
                     "concurrent edits retain the newest original timestamp despite reverse delivery");
                 var merged = device.Marks(device.Open(original), 1);
+                var review = device.NoteReviews().Single();
+                check(device.HasNoteReviews() && review.Book == original && review.Page == 1 &&
+                    review.Copies.Order().SequenceEqual(new[] { "Laptop text", "Tablet text" }),
+                    "review locates both competing notes on the exact revision without needing the PDF");
+                check(device.UndoClearedBySync(device.Open(original)) && !device.UndoClearedBySync(device.Open(newer)),
+                    "merge explains lost Undo only on the affected revision");
+                device.AcknowledgeReviews([review]);
+                check(!device.HasNoteReviews() && device.Marks(device.Open(original), 1).Count == 4,
+                    "acknowledging duplicate notes leaves both intact");
                 check(merged.Count == 4 && merged.Select(m => m.Text).OfType<string>().Order().SequenceEqual(
                     new[] { "Laptop text", "Tablet text" }), "offline strokes merge and both edited text notes survive");
                 var notes = device.Open(notebook);
@@ -375,11 +386,14 @@ internal static class SyncChecks
             }
             var oldStroke = reopened.Marks(reopened.Open(original), 1).First(m => m.Text == null);
             reopened.Change(reopened.Open(original), [new(1, oldStroke, null)]);
+            check(!reopened.UndoClearedBySync(reopened.Open(original)) && reopened.HasHistory(reopened.Open(original), false),
+                "a new local edit restores normal Undo");
             await Publish(reopened);
             await Receive(laptop);
             check(laptop.Marks(laptop.Open(original), 1).All(m => m.Id != oldStroke.Id), "an observed erase propagates");
             check(reopened.History(reopened.Open(original), redo: false) == 1 && reopened.PendingSync > 0,
                 "local undo queues a new edit");
+            check(!reopened.UndoClearedBySync(reopened.Open(original)), "normal exhaustion of Undo stays unexplained");
             await Publish(reopened);
             await Receive(laptop);
             check(laptop.Marks(laptop.Open(original), 1).Count(m => m.Id == oldStroke.Id) == 1

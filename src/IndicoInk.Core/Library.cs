@@ -604,6 +604,7 @@ public sealed partial class Library : IDisposable
                 Apply(id, edit, true);
             Exec("DELETE FROM edits WHERE book=$p0 AND undone=1", id);
             Exec("INSERT INTO edits(book,data) VALUES($p0,$p1)", id, Json(edits));
+            Exec("DELETE FROM sync_lost_undo WHERE book=$p0", id);
         });
     }
 

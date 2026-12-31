@@ -100,6 +100,7 @@ public sealed partial class MainWindow : Window
         root.Children.Add(title);
         Grid.SetRow(body, 1);
         root.Children.Add(body);
+        AddReviewNotice();
         activity.Style = UiStyle("PageSurface");
         activity.TabFocusNavigation = KeyboardNavigationMode.Cycle;
         Named(downloadBar, "Slide download progress");
@@ -577,6 +578,7 @@ public sealed partial class MainWindow : Window
         retry.Visibility = Visibility.Collapsed;
         title.Visibility = Visibility.Visible;
         title.Text = name;
+        UpdateReviewNotice();
         Report("");
         changing = true;
         foreach (var (label, item) in destinations)
