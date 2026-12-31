@@ -571,6 +571,9 @@ public sealed partial class MainWindow : Window
         reader.Children.Clear();
         reader.Visibility = Visibility.Collapsed;
         nav.Visibility = Visibility.Visible;
+        // Reader writes finish before navigation returns. Avoid counting on every pen stroke.
+        if (syncConnection?.Paused == true)
+            UpdateSyncIndicator();
         nav.IsPaneVisible = true;
         nav.PaneDisplayMode = name == "Agenda" ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Auto;
         section = name;
@@ -588,7 +591,10 @@ public sealed partial class MainWindow : Window
         if (nav.DisplayMode != NavigationViewDisplayMode.Expanded)
             nav.IsPaneOpen = false;
         if (name != "Settings")
+        {
+            pausedQueue = null;
             syncCaption = null;
+        }
         refreshSyncedPage = null;
         body.Content = name switch
         {

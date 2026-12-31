@@ -4,6 +4,9 @@
 <RuntimeIdentifier>win-x64</RuntimeIdentifier>
 </PropertyGroup>
 <ItemGroup>
+<Compile Include="../../src/IndicoInk/SyncIndicator.cs" Link="SyncIndicator.cs"/>
+</ItemGroup>
+<ItemGroup>
 <PackageReference Include="PdfPig" Version="0.1.16" />
 <PackageReference Include="Tomlyn" Version="2.11.6" />
 <Compile Include="../../src/IndicoInk/SavedKeys.cs" Link="SavedKeys.cs"/>

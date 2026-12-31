@@ -15,6 +15,7 @@ internal static class Program
             CheckSlideFilter();
             BuildVisibilityChecks.Run(temp);
             string? ppt = null;
+            SyncIndicatorChecks.Run(temp);
             if (args.Contains("--powerpoint"))
             {
                 ppt = Path.Combine(temp, "fixture.pptx");
