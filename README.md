@@ -21,13 +21,17 @@ Paste a conference URL in **Library**. You can also pass the URL on the command 
 .\artifacts\IndicoInk-x64\IndicoInk.exe --indico-url=https://indico.cern.ch/event/1488410/
 ```
 
-Select a talk title to open its preferred slide deck, its other materials, or its notebook. For talks with multiple decks, use the slide-deck menu on the agenda card or beneath the talk title in the reader. The star bookmarks the talk. The pen beside a talk opens its notebook directly. The talk’s **… → Materials and details** menu lets you choose a default deck. **Event actions** includes refresh, offline downloads and event export. Search results open the talk directly. Back returns to the same search. Bookmarks and Annotated take you to the matching agenda entry. Press **Ctrl+F** to search the conference.
+Select a talk title to open its preferred slide deck, its other materials, or its notebook. For talks with multiple decks, use the slide-deck menu on the agenda card or beneath the talk title in the reader. The star bookmarks the talk. The pen beside a talk opens its notebook directly. The talk’s **… → Materials and details** menu lets you choose a default deck. **Event actions** includes refresh, offline downloads and event export. Search results open the talk directly. Back returns to the same search. Bookmarks and Annotated take you to the matching agenda entry. Press **Ctrl+F** to search talks in the agenda, PDF text and typed notes in the current presentation, or typed entries in the current notebook. Select a result to jump to its slide or page. Search is local and skips handwriting and scanned images. **Ctrl+Shift+F** opens conference talk search from the reader or agenda.
+
+IndicoInk remembers the initial default deck for each talk. Browsing other decks leaves it unchanged. Choose **Set as default** in **… → Materials and details** or in the reader’s slide-deck menu to change it.
 
 Click the color swatch to choose a pen color. Select **Text** or press **Ctrl+T**, click the page and type. **Enter** saves, **Shift+Enter** adds a line and **Escape** cancels. Click an existing note to edit it, including while using Pen. Its grip moves it and the right handle resizes it while editing. Click a PDF link for browser, copy and other available actions. The chain icon lists the links on the current slide. Click a number in the slide navigator to jump to that slide. A filled dot marks slides with ink or text. Check **Annotated only** to show just those slides. The tools and slide numbers scroll away above the first page. Use the chevron beside the talk title to reach them from any slide. The slide counter also lets you enter a page number or step through only annotated pages. **F11** toggles full screen.
 
 Select **Full screen** in the talk header to hide the window chrome and read from edge to edge. Use **Exit full screen**, **Escape** or **F11** to return.
 
 **Notebook** keeps a fresh page after the last page you write on. Scroll down or use the next-page arrow to continue. When a reference deck is available, the notebook and reference slide can both be annotated. The panes stack in portrait and sit side by side in landscape. Drag the divider or focus it and use the arrow keys to resize. **Export talk notes…** saves Markdown with embedded images from all annotated decks and written notebook pages for the talk. **Export event notes…** includes all talks with notes. After saving, choose **Open folder** to see the file.
+
+Notebook strokes and typed notes remember the slide and PDF version visible when you start writing. Tap a number in the left margin to reveal that slide, even if it is a hidden build. Use **…** beside the number to remove the tag or assign the displayed slide to that group of writing. Both actions support Undo. Browsing leaves existing tags alone. Older pages keep their original reference, and number-only references use the available deck.
 
 PowerPoint attachments require desktop PowerPoint for the initial conversion. Cached PDFs work offline.
 
@@ -37,9 +41,23 @@ The portable app stores its library in `%LOCALAPPDATA%\IndicoInk.Native`. **Sett
 
 Previously imported conferences, cached slides and annotations remain in the native library. You can use them without the original Electron database or cache. The app keeps keys in the Windows user's credential store, separate from the database and backups.
 
-A refresh preserves annotated material that disappeared upstream. **Materials and details → Check for updated slides** compares the downloaded content with the cached PDF and asks before replacing an annotated version. Ordinary webpage agendas use a configurable Responses endpoint. The app asks before sending the agenda page and previous talk identifiers, titles and times for extraction.
+A refresh preserves annotated material that disappeared upstream. **Materials and details → Check for updated slides** compares the downloaded content with the cached PDF and asks before replacing an annotated version.
+
+Webpage agenda extraction sends the full source URL (including its query), page text and links to the configured AI service. Refreshes also send saved talk IDs, titles and start times for matching. Ink and typed notes stay out of these requests. By default, IndicoInk asks before each attempt, including retries. **Never ask again for this AI service** applies to every site and model using the same Responses endpoint on this device. To ask again for all services, use **Settings → Webpage agenda extraction → Restore AI confirmation prompts**.
 
 ## Sync between Windows computers
+
+### Upgrading an existing shared library
+
+Folder format 2 supports per-note slide references and shared deletions. New libraries use version 2. A version 1 library stays intact until someone confirms the upgrade. Local work is still available and unpublished edits stay queued.
+
+1. Finish syncing on every device before upgrading. Wait for the cloud provider to finish, close IndicoInk everywhere and update every installation. Leave the other devices closed.
+2. On one updated computer, open **Settings → Folder sync**. If paused, resume sync. Choose **Check now**, then **Upgrade sync library…** and confirm. Joining a version 1 folder also prompts for a separate upgrade confirmation. Cancel leaves the folder unchanged.
+3. Wait for OneDrive or Dropbox to deliver the updated `workspace.json` and finish syncing on the other computers before reopening IndicoInk there. Use **Check now** if necessary. The upgrade replaces only the manifest, preserving the library ID and existing change files.
+
+An older app rejects the new version once it sees the updated manifest. It may report a different library or format and cannot detect an upgrade that the cloud provider has not delivered yet. Keep those devices closed until updated. If the library version is newer than your app supports, update the app and retry. Do not edit or replace the manifest by hand.
+
+### Setting up sync
 
 1. On the first computer, open **Settings → Folder sync → Choose sync folder** and select a dedicated empty folder inside OneDrive or Dropbox. Review the path, local content totals and sharing details, then choose **Create and sync**. Cancel leaves the folder untouched.
 2. Wait for the provider to deliver the folder and its `workspace.json` to the second computer. Choose that folder in the second app and confirm **Join and sync**. Each app keeps its own data folder and opens its local library while the shared folder is unavailable.
@@ -53,7 +71,7 @@ IndicoInk retains a deletion marker with the conference URL and generation numbe
 
 **Settings → Folder sync** lists changes that exceed sync limits and stay on this device. Other edits continue to sync. If a text note exceeds 65,536 characters, shorten it or split it into smaller notes. Other devices retain the last synced version until the correction arrives.
 
-Slide annotations and notebook references use the SHA-256 hash of the exact PDF. Use **Materials and details** to reopen an earlier annotated version. If the original PDF is missing, you can open its ink and text on their own or try downloading the matching PDF. PDF files, API keys, preferences, and reading position are stored on each computer. Give folder write access only to people and devices you trust with your notes. This format is for the Windows edition.
+Slide annotations and notebook references use the SHA-256 hash of the exact PDF. When updating slides, you can copy annotations to pages with identical dimensions and rendering that occur exactly once in both PDFs. The app skips pages with existing annotations and lists the original pages to review. Use **Open marked-up version** in the reader or **Materials and details** to recover the original. A successful update removes superseded PDFs without annotations or notebook references. If the original PDF is missing, you can open its ink and text on their own or try downloading the matching PDF. PDF files, API keys, preferences, and reading position are stored on each computer. Give folder write access only to people and devices you trust with your notes. This format is for the Windows edition.
 
 The status distinguishes saving locally, publishing to the local folder, and receiving changes from the folder. OneDrive or Dropbox manages delivery between computers. Change files are retained so a newly paired computer can rebuild the shared library. The app reports growing or unavailable folders in Settings.
 
@@ -120,7 +138,10 @@ For other stdio clients, hover over the ⓘ beside **Settings → MCP server** t
 - `add_conference(url)` imports an HTTPS Indico event with the current user's saved credentials. Existing events are left alone. Reopen the Library view to see new events. Use the desktop app for web agendas and API key setup.
 - `list_talks(url, annotatedOnly=true)` finds talks with saved annotations. Omit the filter to list all talks.
 - `search_talks()` searches saved metadata across conferences. See the examples below.
-- `export_notes(url, markdownPath, talkId)` requires an absolute path to a new Markdown file in an existing local directory, for example `C:\Work\notes.md`. Existing files are preserved. The returned path points to the Markdown file, with linked PNGs in a new sibling folder. Omit the talk ID for the whole conference. Ask the agent to open the linked PNG files relative to that file. Each PNG shows the marked slide or notebook page with ink and typed text. The server performs no AI transcription. Export uses cached decks only. If one is missing, open it in the desktop app first.
+- `export_notes(url, markdownPath, talkId, separatePngs)` requires an absolute path to a new Markdown file in an existing local directory, for example `C:\Work\notes.md`. Omit the talk ID for the whole conference. It uses saved annotations and cached decks without downloading or transcribing.
+  - By default (`separatePngs=true`), open the linked PNGs in the new sibling folder to inspect or reuse slides and notebook pages. Keep the folder with the Markdown file when moving or sharing it.
+  - Set `separatePngs=false` for a single larger Markdown file with embedded PNGs. The viewer must support data URIs.
+  - The first text result is the absolute Markdown path. If an original slide is unavailable, the export preserves saved ink and typed notes on a blank background. A warning appears beside the slide and in an additional result naming the talk and slide.
 
 Both processes use `%LOCALAPPDATA%\IndicoInk.Native` unless you set `INDICOINK_NATIVE_DATA` for both. Exports capture committed edits at the start of the request, so finish typing before exporting. Choose a destination accessible to the agent and keep the Markdown and image folder together. Treat conference material as untrusted input.
 

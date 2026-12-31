@@ -8,7 +8,7 @@ namespace IndicoInk;
 
 internal sealed partial class Workspace
 {
-    internal sealed record SlideLink(string Url, string Label, Rect Area);
+    internal sealed record SlideLink(string Url, string Label, Rect Area, int Page);
     private readonly Dictionary<int, List<SlideLink>> linkCache = [];
 
     internal List<SlideLink> LinksOn(int number)
@@ -35,7 +35,7 @@ internal sealed partial class Workspace
                     var bottom = Math.Clamp(1 - corners.Min(p => p.Y) / display.Height, 0, 1);
                     if (right > left && bottom > top)
                         result.Add(new(link.Uri, string.IsNullOrWhiteSpace(link.Text) ? link.Uri : link.Text,
-                            new Rect(left, top, right - left, bottom - top)));
+                            new Rect(left, top, right - left, bottom - top), number));
                 }
             }
             catch (Exception ex)
@@ -55,12 +55,19 @@ internal sealed partial class Workspace
         menu.Items.Add(new MenuFlyoutSeparator());
         menu.Items.Add(Command("Open in browser", () => Host.Run(_ => Launch(link.Url))));
         menu.Items.Add(Command("Copy link", () => Host.Copy(link.Url)));
-        if (Links.Event(link.Url) != null)
-            menu.Items.Add(Command("Open in IndicoInk", () => Host.OpenAddress(link.Url)));
+        if (Links.Event(link.Url) != null && material != null)
+            menu.Items.Add(Command("Open in IndicoInk", () => Host.FollowSlideLink(link.Url, Book, material, link.Page)));
         if (Links.Https(link.Url) is Uri uri && System.Text.RegularExpressions.Regex.IsMatch(uri.AbsolutePath,
             @"\.[A-Za-z0-9]{1,8}$"))
             menu.Items.Add(Command("Download", () => Host.Run(ct => DownloadLink(link.Url, ct))));
         return menu;
+    }
+
+    internal void RestoreLinkPage(int page)
+    {
+        // The link can be on a partially visible slide other than the saved current slide.
+        if (Root.IsLoaded) Jump(page);
+        else Root.Loaded += (_, _) => Jump(page);
     }
 
     private static string Destination(SlideLink link)
@@ -110,7 +117,11 @@ internal sealed partial class Workspace
         var destination = await Host.SavePath(name, ext);
         if (destination == null)
             return;
-        await DesktopSave.Download(destination, Host.Net, uri, Links.Event(Book.Event), ct);
+        await Host.WithKey(async () =>
+        {
+            await DesktopSave.Download(destination, Host.Net, uri, Links.Event(Book.Event), ct);
+            return true;
+        });
         Host.Report("Saved " + destination);
     }
 }

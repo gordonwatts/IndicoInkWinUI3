@@ -5,18 +5,25 @@ namespace IndicoInk.Core;
 
 public sealed record SyncFile(Guid Id, bool Conference, string? Body = null);
 public sealed record RetiredBatch(Guid Id, string Digest, Guid[] Obsolete);
-public enum PairingMode { Automatic, Preview, Create }
+public enum PairingMode { Automatic, Preview, Create, Upgrade }
 public sealed record FolderRequest(string Folder, Guid? Workspace,
     SyncFile[]? Publish = null, SyncFile[]? Read = null, bool List = false,
     PairingMode Pairing = PairingMode.Automatic, RetiredBatch[]? Retire = null);
-public sealed record FolderResult(Guid Workspace, Guid[] Published, SyncFile[] Files, string? Error);
+public sealed record FolderResult(Guid Workspace, Guid[] Published, SyncFile[] Files, string? Error,
+    int? IncompatibleVersion = null)
+{
+    public bool UpgradeRequired => IncompatibleVersion == 1;
+}
 
 public static class FolderSync
 {
     private const int FileLimit = 25000;
     private const int TransferLimit = 8 * 1024 * 1024;
     private static readonly UTF8Encoding Utf8 = new(false, true);
+    private const string Format = "indicoink-native-folder";
+    public const int CurrentVersion = 2;
     private sealed record Manifest(string Format, int Version, Guid Workspace);
+    private static readonly JsonSerializerOptions ManifestOptions = new() { AllowDuplicateProperties = false };
 
     // Discovery owns ordering and deduplication. Failed reads remain in the queue.
     public static SyncFile[] NextBatch(ReadOnlySpan<SyncFile> pending, Guid? lastRead)
@@ -69,6 +76,11 @@ public static class FolderSync
     {
         CheckLink(path);
         using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        return ReadFile(input, limit);
+    }
+
+    private static string ReadFile(FileStream input, int limit)
+    {
         if (input.Length > limit)
             throw new InvalidDataException("A sync file exceeds the supported size.");
         var bytes = new byte[(int)input.Length];
@@ -76,6 +88,47 @@ public static class FolderSync
         if (input.ReadByte() != -1)
             throw new InvalidDataException("A sync file changed while it was being read.");
         return Utf8.GetString(bytes);
+    }
+
+    private static Manifest ReadManifest(FileStream input, Guid? expected)
+    {
+        Manifest? manifest;
+        try
+        {
+            manifest = JsonSerializer.Deserialize<Manifest>(ReadFile(input, 4096), ManifestOptions);
+        }
+        catch (Exception ex) when (ex is JsonException or DecoderFallbackException or InvalidDataException)
+        {
+            throw new InvalidDataException("The shared library's workspace.json is invalid.", ex);
+        }
+        if (manifest is not { Format: Format, Version: > 0 } || manifest.Workspace == Guid.Empty)
+            throw new InvalidDataException("The folder does not contain a valid IndicoInk workspace.json.");
+        if (expected != null && manifest.Workspace != expected)
+            throw new InvalidDataException("This folder belongs to a different sync library. Locate the original folder.");
+        return manifest;
+    }
+
+    private static void Upgrade(string path, Guid workspace)
+    {
+        // Write and flush beside the original first. A failed upgrade must never
+        // leave the manifest truncated or silently create a different workspace.
+        var temp = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        try
+        {
+            using (var output = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+            {
+                JsonSerializer.Serialize(output, new Manifest(Format, CurrentVersion, workspace));
+                output.Flush(flushToDisk: true);
+            }
+            CheckLink(path);
+            using var source = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Delete);
+            var original = ReadManifest(source, workspace);
+            if (original.Version == CurrentVersion) return;
+            if (original.Version != 1)
+                throw new InvalidDataException("The sync library version changed. Check the folder again.");
+            File.Replace(temp, path, null);
+        }
+        finally { File.Delete(temp); }
     }
 
     private static void Publish(string path, string body)
@@ -138,13 +191,15 @@ public static class FolderSync
             CheckLink(request.Folder);
             var path = Path.Combine(request.Folder, "workspace.json");
             var expected = request.Workspace;
+            if (request.Pairing == PairingMode.Upgrade && (expected == null || expected == Guid.Empty))
+                throw new InvalidDataException("Review the library before upgrading it.");
             if (!File.Exists(path) && request.Workspace == null)
             {
                 if (Directory.EnumerateFileSystemEntries(request.Folder).Any())
                     throw new IOException("Choose an empty folder or an existing IndicoInk for Windows sync folder.");
                 if (request.Pairing == PairingMode.Preview)
                     return new(Guid.Empty, [], [], null);
-                var newManifest = new Manifest("indicoink-native-folder", 1, Guid.NewGuid());
+                var newManifest = new Manifest(Format, CurrentVersion, Guid.NewGuid());
                 if (request.Pairing == PairingMode.Create)
                     expected = newManifest.Workspace;
                 try { Publish(path, JsonSerializer.Serialize(newManifest)); }
@@ -152,12 +207,25 @@ public static class FolderSync
             }
             else if (request.Pairing == PairingMode.Create)
                 throw new IOException("The folder changed. Review the sync library before joining.");
-            var manifest = JsonSerializer.Deserialize<Manifest>(ReadFile(path, 4096));
-            if (manifest is not { Format: "indicoink-native-folder", Version: 1 }
-                || manifest.Workspace == Guid.Empty || (expected != null && expected != manifest.Workspace))
-                throw new InvalidDataException("This folder belongs to a different sync library or format.");
+            CheckLink(path);
+            // Keep the identity/version stable throughout this local exchange.
+            // A remote provider can still deliver a stale copy on another device.
+            using var guard = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+            var manifest = ReadManifest(guard, expected);
             workspace = manifest.Workspace;
-            if (request.Pairing == PairingMode.Preview)
+            if (manifest.Version == 1)
+            {
+                if (request.Pairing != PairingMode.Upgrade)
+                    return new(workspace, [], [],
+                        $"Sync stopped. This library uses version 1. Update IndicoInk on all devices, then upgrade the library to version {CurrentVersion}. Local changes stay queued.", 1);
+                guard.Dispose();
+                Upgrade(path, workspace);
+                return new(workspace, [], [], null);
+            }
+            if (manifest.Version != CurrentVersion)
+                return new(workspace, [], [],
+                    $"Sync stopped. This library uses version {manifest.Version}. This app supports version {CurrentVersion}. Update IndicoInk and check again. Local changes stay queued.", manifest.Version);
+            if (request.Pairing is PairingMode.Preview or PairingMode.Upgrade)
                 return new(workspace, [], [], null);
             foreach (bool conference in new[] { true, false })
             {

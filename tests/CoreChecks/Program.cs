@@ -134,7 +134,7 @@ if (args is ["--seed" or "--seed-navigator" or "--seed-list", var folder, var pd
         var stamp = new FileInfo(store.CachePath(key));
         // Two consecutive builds let the smoke test distinguish a targeted
         // reveal from accidentally turning on every page.
-        store.Setting("builds/" + Links.Hash(stamp.FullName + stamp.Length + "|" + stamp.LastWriteTimeUtc.Ticks),
+        store.Setting(Links.BuildCacheKey(stamp),
             new[] { 20, 21 });
         var deck = store.Open(key);
         foreach (var page in new[] { 1, 96 })
@@ -149,6 +149,7 @@ void Check(bool value, string message)
         throw new Exception(message);
     Console.WriteLine("PASS " + message);
 }
+PenPreferenceChecks.Run(Check);
 const string dataVariable = "INDICOINK_NATIVE_DATA";
 var previousFolder = Environment.GetEnvironmentVariable(dataVariable);
 try
@@ -176,6 +177,7 @@ var longName = ExportName.Markdown("Conference", "", string.Concat(Enumerable.Re
 Check(longName.Length <= 200 && longName.EndsWith("... notes.md") &&
     Encoding.UTF8.GetString(Encoding.UTF8.GetBytes(longName)) == longName, "Unicode-safe export filename length");
 var url = Links.Event("https://indico.example/event/271/timetable/?foo=bar")!;
+await IndicoTokenChecks.Run(url, Check);
 Check(url.AbsoluteUri == "https://indico.example/event/271", "canonical event identity");
 var json = """
 {"results":[{"id":"271","title":"Computing","timezone":"Europe/Zurich","sessions":[{"title":"Morning","room":"Hall A","contributions":[{"id":"1","title":"Tracking","startDate":{"date":"2026-07-08","time":"10:30:00"},"folders":[{"attachments":[{"title":"Slides","url":"/files/main.pdf"}]}],"subContributions":[{"_type":"SubContribution","id":"1","db_id":73,"title":"Discussion"}]}]}]}]}
@@ -190,8 +192,12 @@ Check(
     "nested conference and inherited schedule"
 );
 Check(talk.Materials.Single().IsSlide, "relative PDF attachment");
+await LinkedAgendaChecks.Run(ev, talk, Check);
+IndicoDestinationChecks.Run(Check);
 NestedTalkChecks.Run(url, Check);
+DefaultDeckChecks.Run(ev, talk, Check);
 AgendaQueryChecks.Run(Check);
+AgendaClockChecks.Run(Check);
 var dir = Directory.CreateTempSubdirectory("IndicoInk-check").FullName;
 var book = new Book(ev.Url, talk.Id, talk.Materials[0].Url);
 var mark = new Mark("s", "#111111", 2, [new(.2f, .4f)]);
@@ -204,6 +210,7 @@ RecentConferenceChecks.Run(ev, Check);
 await SyncChecks.Run(ev, book, Check);
 await OfflineCoverageChecks.Run(ev, book, Check);
 await ReaderWriteChecks.Run(ev, book, Check);
+NotebookTagChecks.Run(ev, book, Check);
 try
 {
     using (var lib = new Library(dir))
@@ -236,6 +243,8 @@ finally
 {
     Directory.Delete(dir, true);
 }
+AgendaChangesChecks.Run(Check);
+await AgendaUpdateChecks.Run(Check);
 var handler = new RedirectHandler();
 await RedirectedAgendaChecks.Run(Check);
 var network = new Network(s => "indp_test", handler);
@@ -243,6 +252,7 @@ using var bytes = new MemoryStream();
 await network.Read(new Uri(url, "file"), url, bytes, 100, default);
 Check(handler.Count == 2 && handler.Clean, "redirect never forwards credentials to another host");
 await PortChecks.Run(Check);
+await IndicoFailureChecks.Run(Check);
 await ParallelAgendaChecks.Run(Check);
 Console.WriteLine("Core checks complete.");
 

@@ -4,7 +4,7 @@ using System.Runtime.InteropServices;
 using IndicoInk;
 using IndicoInk.Core;
 
-internal static class Program
+internal static partial class Program
 {
     [STAThread]
     private static int Main(string[] args)
@@ -12,12 +12,16 @@ internal static class Program
         var temp = Directory.CreateTempSubdirectory("IndicoInk-native-check").FullName;
         try
         {
+            CheckSlideFilter();
+            BuildVisibilityChecks.Run(temp);
             string? ppt = null;
+            SyncIndicatorChecks.Run(temp);
             if (args.Contains("--powerpoint"))
             {
                 ppt = Path.Combine(temp, "fixture.pptx");
                 CreatePresentation(ppt);
             }
+            SavedKeysChecks.Run();
             Run(temp, ppt).GetAwaiter().GetResult();
             return 0;
         }
@@ -25,6 +29,27 @@ internal static class Program
         {
             Directory.Delete(temp, true);
         }
+    }
+
+    private static void CheckSlideFilter()
+    {
+        var marks = new HashSet<int> { 2, 5 };
+        var filter = new SlideFilter(true, marks);
+        var pages = Enumerable.Range(1, 6);
+        if (!pages.Where(filter.Includes).SequenceEqual([2, 5]) ||
+            !pages.Select(filter.Select).SequenceEqual(new int?[] { 2, 2, 5, 5, 5, 5 }))
+            throw new Exception("Filtered navigation lost original slide numbers.");
+        marks.Remove(5);
+        if (filter.Select(5) != 2) throw new Exception("Deleted slide stayed visible.");
+        marks.Clear();
+        if (pages.Any(filter.Includes) || filter.Select(2) != null)
+            throw new Exception("Empty filter returned an unmarked slide.");
+        marks.Add(5);
+        if (filter.Select(2) != 5) throw new Exception("Undo did not restore a slide.");
+        var all = new SlideFilter(false, marks);
+        if (!pages.All(all.Includes) || all.Select(4) != 4)
+            throw new Exception("Show all slides did not restore exact navigation.");
+        Console.WriteLine("PASS annotated slide visibility, original indices, delete, empty, undo and show all.");
     }
 
     private static void CreatePresentation(string file)
@@ -123,10 +148,32 @@ internal static class Program
         Console.WriteLine("PASS independent MCP user registrations, conflicts, invalid configs and removal.");
     }
 
+    private static void CheckDiagnosticLog(string temp)
+    {
+        using var db = new Library(Path.Combine(temp, "diagnostics"));
+        var path = Path.Combine(db.Folder, "indicoink.log");
+        var error = new InvalidOperationException("Private details");
+        DiagnosticLog.Record(db.Folder, false, error);
+        if (!Directory.Exists(db.Folder) || File.Exists(path))
+            throw new Exception("The library folder should exist without a log while logging is off.");
+
+        DiagnosticLog.Record(db.Folder, true, error);
+        var entry = File.ReadAllText(path);
+        if (!System.Text.RegularExpressions.Regex.IsMatch(entry,
+                @"\A\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}Z InvalidOperationException\n\z"))
+            throw new Exception("Expected only the UTC timestamp and error type.");
+        DiagnosticLog.Record(db.Folder, false, error);
+        if (File.ReadAllText(path) != entry)
+            throw new Exception("Disabling logging should leave the existing file untouched.");
+    }
+
     private static async Task Run(string temp, string? ppt)
     {
+        CheckDiagnosticLog(temp);
         CheckMcpSettings(temp);
+        await RevisionChecks.Run(temp);
         await SaveChecks.Run(temp);
+        await AgendaSourceChecks.Run(Path.Combine(temp, "agenda-source"));
         foreach (int count in new[] { 2, 3 })
             await MissingOriginal.Check(Path.Combine(temp, $"missing-{count}"), count);
         var data = await File.ReadAllBytesAsync(
@@ -140,20 +187,26 @@ internal static class Program
         var fetch = new Payload(data);
         var slides = new Slides(db, new Network(_ => null, fetch));
         var b = new Book(uri, talk.Id, mat.Url);
+        ReaderSearchChecks.Run(Path.Combine(temp, "reader-search"));
         await CheckAccess(db, uri, data);
+        await GoogleSlidesChecks.Run(temp, data);
+        await CheckPowerPoint(Path.Combine(temp, "conversion"), data);
         var file = await slides.Fetch(b, mat, default);
         var doc = await Slides.Open(file);
         if (doc.PageCount != 3)
             throw new InvalidDataException("Expected three native PDF pages.");
+        await BuildDetectorChecks.Run(temp);
         await CheckOptionalPdf(temp, db, data, doc);
         var again = await slides.Fetch(b, mat, default);
         if (fetch.Requests != 1 || again != file)
             throw new Exception("Offline cache miss.");
-        var batch = new DownloadBatch(new(uri, "Workshop", "", "UTC", [
+        await DownloadScopeChecks.Run(db, uri, talk, mat);
+        var workshop = new Conference(uri, "Workshop", "", "UTC", [
             talk,
             talk with { Id = "2", Materials = [mat, mat with { Url = uri + "/two.pdf" }] },
             talk with { Id = "3", Archived = true },
-        ]));
+        ]);
+        var batch = DownloadBatch.Choices(workshop, workshop.Talks, talk.Day, workshop.Talks, db.AvailableOffline)[0];
         var failed = await batch.Attempt(job => job.Talk.Id == talk.Id
             ? slides.Fetch(b, job.Deck, default)
             : Task.FromException(new IOException("Offline")), _ => { }, default);
@@ -269,7 +322,7 @@ internal static class Program
             var converter = new Slides(
                 db,
                 new Network(_ => null, new Payload(await File.ReadAllBytesAsync(ppt)))
-            );
+            ) { ConfirmPowerPoint = () => Task.FromResult(PowerPointChoice.Convert) };
             var result = await converter.Fetch(new(uri, "t", power.Url), power, default);
             if ((await Slides.Open(result)).PageCount != 1)
                 throw new InvalidDataException("Expected one converted slide.");

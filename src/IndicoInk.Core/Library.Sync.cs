@@ -14,6 +14,7 @@ public sealed partial class Library
         CREATE TABLE IF NOT EXISTS sync_batches(id TEXT PRIMARY KEY, body TEXT NOT NULL, catalog INTEGER NOT NULL, pending INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS sync_batch_pending ON sync_batches(pending);
         CREATE TABLE IF NOT EXISTS sync_heads(entity TEXT, id TEXT, PRIMARY KEY(entity,id));
+        CREATE INDEX IF NOT EXISTS sync_heads_id ON sync_heads(id);
         CREATE TABLE IF NOT EXISTS sync_superseded(entity TEXT, id TEXT, PRIMARY KEY(entity,id));
         CREATE TABLE IF NOT EXISTS sync_dirty(entity TEXT PRIMARY KEY, kind TEXT, event TEXT, talk TEXT);
         CREATE TABLE IF NOT EXISTS sync_marks(
@@ -21,6 +22,11 @@ public sealed partial class Library
             PRIMARY KEY(book,page,id)
         );
         CREATE INDEX IF NOT EXISTS sync_marks_entity ON sync_marks(book,entity);
+        CREATE TABLE IF NOT EXISTS sync_reviews(
+            book INTEGER REFERENCES books ON DELETE CASCADE, entity TEXT, ticket TEXT UNIQUE,
+            PRIMARY KEY(book,entity)
+        );
+        CREATE TABLE IF NOT EXISTS sync_lost_undo(book INTEGER PRIMARY KEY REFERENCES books ON DELETE CASCADE);
         CREATE TABLE IF NOT EXISTS sync_hidden(event TEXT PRIMARY KEY);
         CREATE TABLE IF NOT EXISTS sync_generations(event TEXT PRIMARY KEY, generation INTEGER NOT NULL);
         CREATE TABLE IF NOT EXISTS sync_retired(id TEXT PRIMARY KEY, cleanup TEXT NOT NULL);
@@ -96,25 +102,6 @@ public sealed partial class Library
 
     public int PendingSync => Rows("SELECT count(*) FROM sync_log WHERE pending=1", r => r.GetInt32(0)).Single();
     public int WaitingSync => Rows("SELECT count(*) FROM sync_dirty", r => r.GetInt32(0)).Single();
-
-    // State 2 keeps unsupported edits in the local history without scheduling
-    // retries. Only current heads need attention. Use the displayed notebook
-    // page even when a subsequent import has moved it.
-    public List<string> LocalOnlyChanges() => Rows(
-        """
-        SELECT h.entity,m.page FROM sync_log l JOIN sync_heads h ON h.id=l.id
-        LEFT JOIN sync_marks m ON m.entity=h.entity AND m.id=json_extract(l.body,'$.Branch')
-        WHERE l.pending=2
-        """,
-        r =>
-        {
-            var key = Parse<SyncKey>(r.GetString(0));
-            var talk = key.Talk == "" ? "" : $", talk {key.Talk}";
-            var page = key.Deck == Book.Notebook
-                ? $", notebook page {(r.IsDBNull(1) ? key.Position : r.GetInt32(1))}"
-                : key.Slide > 0 ? $", slide {key.Slide}" : "";
-            return $"{key.Kind} at {key.Event}{talk}{page}";
-        });
 
     public List<SyncFile> SyncOutbox(int limit)
     {
@@ -405,6 +392,7 @@ public sealed partial class Library
             Exec("DELETE FROM marks WHERE book=$p0 AND page=$p1 AND id=$p2", id, page, mark);
         Exec("DELETE FROM sync_marks WHERE book=$p0 AND entity=$p1", id, entity);
         var used = new HashSet<string>();
+        var typedCopies = 0;
         foreach (var group in heads.Where(h => h.Value != null).GroupBy(h => h.Value))
         {
             var head = group.First();
@@ -412,11 +400,15 @@ public sealed partial class Library
             if (!used.Add(display))
                 display = "sync-" + head.Id.ToString("N");
             var mark = Parse<Mark>(head.Value!) with { Id = display };
+            if (mark.Text != null) typedCopies++;
             Exec("INSERT OR REPLACE INTO marks VALUES($p0,$p1,$p2,$p3)", id, page, display, Json(mark));
             MapMark(id, page, display, entity, group.Select(h => h.Id).ToArray());
         }
-        // Undoing a pre-merge snapshot could silently erase edits from another device.
-        Exec("DELETE FROM edits WHERE book=$p0", id);
+        if (typedCopies > 1)
+            Exec("INSERT OR REPLACE INTO sync_reviews VALUES($p0,$p1,$p2)", id, entity, Guid.NewGuid().ToString("N"));
+        else if (previous.Count > 1)
+            Exec("DELETE FROM sync_reviews WHERE book=$p0 AND entity=$p1", id, entity);
+        ClearMergedHistory(id);
     }
 
     private Book BookFor(long id) =>

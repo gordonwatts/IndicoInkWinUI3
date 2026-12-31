@@ -88,7 +88,7 @@ public sealed partial class MainWindow : Window
         Writes = new(library.Folder, ScheduleFolderSync, ex =>
             Report("Edits are still in memory. Go back to retry saving before closing. " + ex.Message));
         Prefs = Db.Setting<Preferences>("preferences") ?? new();
-        Decks = new(Db, Net, VerifyPdf);
+        Decks = new(Db, Net, VerifyPdf) { Report = Report, ConfirmPowerPoint = ConfirmConversion };
         Title = "IndicoInk";
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "indicoink.ico");
         if (File.Exists(icon))
@@ -100,6 +100,7 @@ public sealed partial class MainWindow : Window
         root.Children.Add(title);
         Grid.SetRow(body, 1);
         root.Children.Add(body);
+        AddReviewNotice();
         activity.Style = UiStyle("PageSurface");
         activity.TabFocusNavigation = KeyboardNavigationMode.Cycle;
         Named(downloadBar, "Slide download progress");
@@ -214,6 +215,11 @@ public sealed partial class MainWindow : Window
         AddKey(VirtualKey.A, VirtualKeyModifiers.Menu, () => Show("Agenda"));
         AddKey(VirtualKey.F, VirtualKeyModifiers.Control, () =>
         {
+            if (viewer is { } paper) Run(paper.Find, "Reading local text…");
+            else if (conference != null) Show("Search");
+        });
+        AddKey(VirtualKey.F, VirtualKeyModifiers.Control | VirtualKeyModifiers.Shift, () =>
+        {
             if (conference != null) Show("Search");
         });
         AddKey(VirtualKey.F11, VirtualKeyModifiers.None, ToggleFullscreen);
@@ -284,6 +290,7 @@ public sealed partial class MainWindow : Window
             libraryLoad?.Cancel();
             running?.Cancel();
             refreshing?.Cancel();
+            openingRefresh?.Cancel();
             viewer?.Dispose();
             if (preferencesPending)
                 Db.Setting("preferences", Prefs);
@@ -433,12 +440,26 @@ public sealed partial class MainWindow : Window
         return g;
     }
 
+    private async Task<PowerPointChoice> ConfirmConversion()
+    {
+        var remember = new CheckBox { Content = "Don’t show this again" };
+        var content = Column(
+            Label("IndicoInk will use Microsoft PowerPoint installed on this device to create a PDF for reading and annotation. Animations, transitions and embedded video may be lost."),
+            remember);
+        if (!await Dialog("Convert presentation to PDF?", content, "Convert"))
+            return PowerPointChoice.Cancel;
+        return remember.IsChecked == true ? PowerPointChoice.Always : PowerPointChoice.Convert;
+    }
+
     internal async Task<bool> Dialog(
         string heading,
         object content,
         string accept,
         string dismiss = "Cancel"
-    )
+    ) => await ShowChoice(heading, content, accept, dismiss) == ContentDialogResult.Primary;
+
+    private async Task<ContentDialogResult> ShowChoice(
+        string heading, object content, string accept, string dismiss, string alternative = "")
     {
         await dialogs.WaitAsync();
         try
@@ -449,10 +470,11 @@ public sealed partial class MainWindow : Window
                 Title = heading,
                 Content = content,
                 PrimaryButtonText = accept,
+                SecondaryButtonText = alternative,
                 CloseButtonText = dismiss,
                 DefaultButton = ContentDialogButton.Close,
             };
-            return await d.ShowAsync() == ContentDialogResult.Primary;
+            return await d.ShowAsync();
         }
         finally
         {
@@ -495,11 +517,7 @@ public sealed partial class MainWindow : Window
                 retryAction = action;
                 retry.Visibility = Visibility.Visible;
             }
-            if (Prefs.Logging)
-                File.AppendAllText(
-                    Path.Combine(Db.Folder, "indicoink.log"),
-                    $"{DateTimeOffset.Now:u} {e.GetType().Name}\n"
-                );
+            DiagnosticLog.Record(Db.Folder, Prefs.Logging, e);
         }
         finally
         {
@@ -556,10 +574,16 @@ public sealed partial class MainWindow : Window
         return picker.FileName;
     }
 
+    private async Task<bool> CanLeaveReader() =>
+        !closingReader && (viewer is not { } previous || (await previous.FinishReading() && viewer == previous));
+
     private async void Show(string name)
     {
-        if (closingReader) return;
-        if (viewer is { } previous && (!await previous.FinishReading() || viewer != previous)) return;
+        if (await CanLeaveReader()) ShowPage(name);
+    }
+
+    private void ShowPage(string name)
+    {
         if (conference == null && name is not ("Library" or "Settings"))
             name = "Library";
         viewer?.Dispose();
@@ -570,13 +594,18 @@ public sealed partial class MainWindow : Window
         reader.Children.Clear();
         reader.Visibility = Visibility.Collapsed;
         nav.Visibility = Visibility.Visible;
+        // Reader writes finish before navigation returns. Avoid counting on every pen stroke.
+        if (syncConnection?.Paused == true)
+            UpdateSyncIndicator();
         nav.IsPaneVisible = true;
         nav.PaneDisplayMode = name == "Agenda" ? NavigationViewPaneDisplayMode.LeftCompact : NavigationViewPaneDisplayMode.Auto;
+        if (name != "Agenda") slideOrigins.Clear();
         section = name;
         retryAction = null;
         retry.Visibility = Visibility.Collapsed;
         title.Visibility = Visibility.Visible;
         title.Text = name;
+        UpdateReviewNotice();
         Report("");
         changing = true;
         foreach (var (label, item) in destinations)
@@ -586,7 +615,10 @@ public sealed partial class MainWindow : Window
         if (nav.DisplayMode != NavigationViewDisplayMode.Expanded)
             nav.IsPaneOpen = false;
         if (name != "Settings")
+        {
+            pausedQueue = null;
             syncCaption = null;
+        }
         refreshSyncedPage = null;
         body.Content = name switch
         {
@@ -777,6 +809,7 @@ public sealed partial class MainWindow : Window
         if (refreshing != null)
             return;
         using var cts = new CancellationTokenSource();
+        openingRefresh?.Cancel();
         refreshing = cts;
         cancel.Visibility = Visibility.Visible;
         try
@@ -805,36 +838,25 @@ public sealed partial class MainWindow : Window
         }
     }
 
-    private async Task LoadAddress(string value, bool refresh, CancellationToken ct)
+    private async Task LoadAddress(string value, bool refresh, CancellationToken ct, SlideOrigin? origin = null)
     {
         var url = Links.Web(value.Trim())
             ?? throw new InvalidDataException("Enter an HTTPS conference URL.");
+        openingRefresh?.Cancel();
         var eventUrl = Links.Event(url.AbsoluteUri);
         var saved = await OnSyncDatabase(db =>
-            db.Get(eventUrl?.AbsoluteUri ?? url.AbsoluteUri) ?? db.Get(url.AbsoluteUri), ct);
+            AgendaSource.Saved(db, url, eventUrl), ct);
         var next = saved;
         if (saved == null || refresh)
         {
             Report("Fetching agenda from " + url.Host + "…");
             if (eventUrl != null && saved?.Web != true)
             {
-                try
-                {
-                    next = await WithKey(() => Net.Event(eventUrl, ct));
-                }
-                catch (Exception e)
-                    when (e is System.Text.Json.JsonException or InvalidDataException
-                        || e
-                            is HttpRequestException
-                            {
-                                StatusCode: System.Net.HttpStatusCode.NotFound
-                                    or System.Net.HttpStatusCode.BadRequest
-                                    or System.Net.HttpStatusCode.MethodNotAllowed
-                            }
-                    )
-                {
-                    next = await Extract(url, saved, ct);
-                }
+                next = await IndicoImport.Load(
+                    () => WithKey(() => Net.Event(eventUrl, ct)),
+                    ChooseIndicoFallback,
+                    () => Extract(url, saved, ct),
+                    ct);
             }
             else
                 next = await Extract(url, saved, ct);
@@ -856,15 +878,21 @@ public sealed partial class MainWindow : Window
                             && old.Mime != mat.Mime
                             && annotated.Any(b => b.Book.Talk == t.Id && b.Book.Deck == mat.Url)
                         )
-                            await CheckVersion(new(saved.Url, t.Id, mat.Url), mat, ct);
+                        {
+                            var book = new Book(saved.Url, t.Id, mat.Url);
+                            await WithSlideRecovery(t, mat, book, ct, () => CheckVersion(book, mat, ct));
+                        }
                     }
                 }
             }
+            var removed = new List<string>();
             next = await OnSyncDatabase(db =>
-                refresh && saved != null && db.Get(saved.Url) == null ? null : db.Save(next!), ct);
+                refresh && saved != null && db.Get(saved.Url) == null
+                    ? null : db.SaveFetched(next!, refresh, DateTimeOffset.UtcNow, removed), ct);
             if (next == null)
                 return;
             ScheduleFolderSync();
+            await ShowAgendaRemovals(next, removed);
             if (refresh && (conference?.Url != next.Url || section != "Agenda" || viewer != null))
             {
                 if (conference?.Url == next.Url)
@@ -872,8 +900,15 @@ public sealed partial class MainWindow : Window
                 return;
             }
         }
+        // Leave both the conference and link history untouched if saving fails.
+        if (!await CanLeaveReader()) return;
+        ct.ThrowIfCancellationRequested();
         if (!refresh)
+        {
             Db.Touch(next!.Url);
+            if (origin != null) slideOrigins.Push(origin);
+            else slideOrigins.Clear();
+        }
         bool same = conference?.Url == next!.Url;
         conference = next;
         if (!same)
@@ -884,41 +919,87 @@ public sealed partial class MainWindow : Window
             agendaFilter = "All";
             revealTalk = null;
         }
-        Show("Agenda");
+        var target = refresh ? new IndicoDestination() : IndicoDestination.Resolve(next, url);
+        if (target.Talk is { } match)
+        {
+            day = DisplayTime(match, next.Zone).Day;
+            revealTalk = match.Id;
+            agendaFilter = "All";
+        }
+        ShowPage("Agenda");
+        if (target.Notice != null) Report(target.Notice);
+        if (target is { Talk: { } owner, Deck: { } deck })
+            await OpenWorkspace(owner, deck, ct);
+        if (!refresh && saved != null && refreshing == null)
+            RefreshOnOpen(saved);
+    }
 
+    private async Task<IndicoFailureChoice> ChooseIndicoFallback(string reason)
+    {
+        var content = Column(
+            Label("The conference server didn’t return a usable agenda."),
+            Label("Reason — " + reason),
+            Label("Retry, cancel to check the address, or use AI to extract the agenda from the conference webpage."));
+        var result = await ShowChoice("Couldn’t read this Indico agenda", content, "Retry", "Cancel", "Try using AI…");
+        return result switch
+        {
+            ContentDialogResult.Primary => IndicoFailureChoice.Retry,
+            ContentDialogResult.Secondary => IndicoFailureChoice.TryAI,
+            _ => IndicoFailureChoice.Cancel,
+        };
     }
 
     private async Task<Conference> Extract(Uri url, Conference? old, CancellationToken ct)
     {
         var prefs = Prefs;
         var key = Credentials.Read(WebAgenda.Key(prefs));
-        if (key == null)
-            throw new InvalidOperationException(
-                "Configure the agenda extraction endpoint and its API key in Settings to import a webpage."
-            );
-        return await WebAgenda.ConfirmImport(url, prefs, key, Net, old,
-            message => old == null
-                ? Dialog("Import webpage agenda?", message, "Import")
-                : Dialog("Refresh webpage agenda?", message, "Refresh"), ct);
+        return await WebAgenda.ConfirmImport(url, prefs, key, Net, old, async message =>
+        {
+            var remember = new CheckBox { Content = "Never ask again for this AI service", IsChecked = false };
+            var content = Scroll(Column(Label(message), remember,
+                Label("This applies to all sites, including refreshes. You can restore prompts in Settings.", 13)));
+            if (!await Dialog(old == null ? "Extract agenda using AI?" : "Refresh agenda using AI?",
+                content, "Send to AI"))
+                return AgendaConsent.Cancel;
+            return remember.IsChecked == true ? AgendaConsent.Always : AgendaConsent.Send;
+        }, service =>
+        {
+            Prefs = Prefs with { TrustedAgendaServices = [.. Prefs.TrustedAgendaServices.Append(service).Distinct()] };
+            SavePrefs();
+        }, ct, setup: new AgendaSetup(
+            explanation => Dialog("Use AI to read this agenda?", Scroll(Column(
+                Label("AI can turn the schedule on this webpage into an agenda. This requires an AI provider’s API key, not an Indico token."),
+                Label(explanation),
+                Caption("You’ll review the request before anything is sent."))), "Set up AI…"),
+            () => ConfigureAgendaAI(ct)));
     }
 
-    private async Task<T> WithKey<T>(Func<Task<T>> action)
+    internal Task<T> WithKey<T>(Func<Task<T>> action) =>
+        Net.WithToken(action, RequestToken, Credentials.Save);
+
+    private async Task<(string Token, bool Remember)?> RequestToken(KeyRequiredException denied, bool hadToken)
     {
+        var origin = denied.Origin.GetLeftPart(UriPartial.Authority);
+        var box = new PasswordBox { Header = "Indico access token" };
+        var remember = new CheckBox { Content = "Remember this token on this device", IsChecked = true };
+        var resource = denied.Resource.StartsWith("/export/event/", StringComparison.Ordinal)
+            ? "agenda for event " + Path.GetFileNameWithoutExtension(denied.Resource)
+            : "attachment " + denied.Resource;
+        var content = Column(
+            Label(hadToken
+                ? $"Your saved token didn’t grant access to the {resource} on {origin}. It may have expired or lack permission."
+                : $"The {resource} on {origin} requires access. IndicoInk will send the token to this site to retry."),
+            Label("Sign in to this Indico site and open API tokens in your account settings. Create a personal token with Classic API read access for agendas. If unavailable, contact the site administrator."),
+            box, remember,
+            Caption($"After a successful retry, Windows Credential Manager can store this token for agendas and downloads only on {origin} (same scheme, host and port). Remove it in Settings under Indico API keys."),
+            Caption("Uncheck to use it once without changing any saved token."));
         try
         {
-            return await action();
+            if (!await Dialog("Indico access required", Scroll(content), "Retry with token") ||
+                string.IsNullOrWhiteSpace(box.Password))
+                return null;
+            return (box.Password.Trim(), remember.IsChecked == true);
         }
-        catch (KeyRequiredException ex)
-        {
-            var box = new PasswordBox { Header = "API key for " + ex.Origin.Authority };
-            if (
-                !await Dialog("Private Indico resource", box, "Save key and retry")
-                || string.IsNullOrWhiteSpace(box.Password)
-            )
-                throw new OperationCanceledException();
-            Credentials.Save(ex.Origin.GetLeftPart(UriPartial.Authority), box.Password.Trim());
-            box.Password = "";
-            return await action();
-        }
+        finally { box.Password = ""; }
     }
 }

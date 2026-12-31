@@ -103,6 +103,6 @@ public sealed partial class Library
         var moveTo = moves.FirstOrDefault(move => move.Old == view.Page).New;
         if (moveTo > 0)
             SaveView(id, view with { Page = moveTo, Offset = 0 });
-        Exec("DELETE FROM edits WHERE book=$p0", id);
+        ClearMergedHistory(id);
     }
 }

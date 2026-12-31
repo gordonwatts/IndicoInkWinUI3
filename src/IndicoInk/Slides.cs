@@ -7,9 +7,16 @@ using Windows.Storage.Streams;
 
 namespace IndicoInk;
 
+internal enum PowerPointChoice { Cancel, Convert, Always }
+
 internal sealed class Slides(Library library, Network network,
     Func<Uri, Stream, CancellationToken, Task>? verifyPdf = null)
 {
+    internal const string GoogleDownload = "Downloading a PDF copy from Google Slides…";
+    internal Action<string>? Report { get; init; }
+    internal Func<Task<PowerPointChoice>>? ConfirmPowerPoint { get; init; }
+    internal Func<string, string, Task> ConvertPresentation { get; init; } = ConvertPowerPoint;
+
     public async Task<string> Fetch(
         Book book,
         Material material,
@@ -113,7 +120,10 @@ internal sealed class Slides(Library library, Network network,
         var converted = temp + ".converted.pdf";
         try
         {
-            var url = Links.GoogleExport(material.Url)
+            var export = Links.GoogleExport(material.Url);
+            if (export != null)
+                Report?.Invoke(GoogleDownload);
+            var url = export
                 ?? Links.Web(material.Url)
                 ?? throw new InvalidDataException("Unsupported slide URL.");
             await using (
@@ -140,14 +150,25 @@ internal sealed class Slides(Library library, Network network,
                     await verifyPdf(url, file, ct);
                 }
             }
+            downloaded?.Invoke();
             if (!input.EndsWith(".pdf"))
             {
-                downloaded?.Invoke();
-                await ConvertPowerPoint(input, converted);
+                const string preference = "convertPowerPointWithoutAsking";
                 ct.ThrowIfCancellationRequested();
+                if (!library.Setting<bool>(preference))
+                {
+                    var choice = ConfirmPowerPoint == null ? PowerPointChoice.Cancel : await ConfirmPowerPoint();
+                    ct.ThrowIfCancellationRequested();
+                    if (choice == PowerPointChoice.Cancel)
+                        throw new OperationCanceledException();
+                    if (choice == PowerPointChoice.Always)
+                        library.Setting(preference, true);
+                }
+                Report?.Invoke("Converting presentation to PDF with Microsoft PowerPoint…");
+                await ConvertPresentation(input, converted);
+                ct.ThrowIfCancellationRequested();
+                Report?.Invoke("Opening converted PDF…");
             }
-            else
-                downloaded?.Invoke();
             var ready = File.Exists(converted) ? converted : input;
             var pdf = await Open(ready);
             if (pdf.PageCount == 0)
@@ -170,6 +191,10 @@ internal sealed class Slides(Library library, Network network,
         }
     }
 
+    internal static Type RequirePowerPoint(Type? registered) =>
+        registered ?? throw new InvalidOperationException(
+            "Install Microsoft PowerPoint to convert this presentation to PDF.");
+
     private static Task ConvertPowerPoint(string source, string target)
     {
         var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -180,10 +205,7 @@ internal sealed class Slides(Library library, Network network,
                 deck = null;
             try
             {
-                var type = Type.GetTypeFromProgID("PowerPoint.Application")
-                    ?? throw new InvalidOperationException(
-                        "Install Microsoft PowerPoint to convert this presentation to PDF."
-                    );
+                var type = RequirePowerPoint(Type.GetTypeFromProgID("PowerPoint.Application"));
                 app = Activator.CreateInstance(type)!;
                 var security = app.AutomationSecurity;
                 try
@@ -198,6 +220,11 @@ internal sealed class Slides(Library library, Network network,
                 }
                 deck.SaveAs(target, 32);
                 done.SetResult();
+            }
+            catch (COMException e) when (app == null)
+            {
+                done.TrySetException(new InvalidOperationException(
+                    "Could not start Microsoft PowerPoint. Check that desktop PowerPoint is installed and can open on this device.", e));
             }
             catch (Exception e)
             {

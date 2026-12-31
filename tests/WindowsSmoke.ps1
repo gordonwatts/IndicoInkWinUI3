@@ -103,6 +103,23 @@ function Invoke-SavedNote([string]$name){
     }
     throw "Saved note button unavailable: $name"
 }
+function Send-EmptyEditKey($key){
+    Add-Type -AssemblyName System.Windows.Forms
+    [Microsoft.VisualBasic.Interaction]::AppActivate($proc.Id)
+    $editor=Find-Control 'Note text on page 1'
+    $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('')
+    $editor.SetFocus()
+    if([SmokePointer]::GetForegroundWindow() -ne $proc.MainWindowHandle -or !$editor.Current.HasKeyboardFocus){
+        throw 'The test note lost keyboard focus.'
+    }
+    [System.Windows.Forms.SendKeys]::SendWait($key)
+    $condition=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Note text on page 1')
+    for($i=0;$i -lt 50;$i++){
+        if(!$win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$condition)){return}
+        Start-Sleep -Milliseconds 100
+    }
+    throw "Note editor stayed open after $key."
+}
 function Invoke-Element($el){
     # Filter changes can temporarily disable paging until the next UI pass.
     for($i=0;$i -lt 25 -and !$el.Current.IsEnabled;$i++){Start-Sleep -Milliseconds 100}
@@ -159,6 +176,7 @@ function Export-TestTalk([switch]$Event,[switch]$Cancel) {
     $command=if($Event){'Export event notes…'}else{'Export talk notes…'}
     $saveDialog=[SmokePointer]::CheckSaveDialog($proc.Id,$name,$Cancel.IsPresent)
     Invoke-Control $command
+    if($Event){Invoke-Control 'Export'}
     $saveDialog.GetAwaiter().GetResult() | Out-Null
     $path=Join-Path $env:INDICOINK_NATIVE_DATA $name
     if($Cancel){
@@ -188,8 +206,12 @@ try {
         $codex=Join-Path $config 'config.toml'
         $claude=Join-Path $config '.claude.json'
         $entry="[mcp_servers.indicoink]`ncommand = 'C:\Moved folder\IndicoInk.Mcp.exe'"
-        Set-Content $codex $entry
-        Set-Content $claude '{"mcpServers":{"indicoink":{"command":"IndicoInk.Mcp.exe"}}}'
+        $claudeEntry='{"mcpServers":{"indicoink":{"command":"IndicoInk.Mcp.exe"}}}'
+        $hasServer=Test-Path (Join-Path (Split-Path $app) 'Mcp/IndicoInk.Mcp.exe')
+        if(!$hasServer){
+            Set-Content $codex $entry
+            Set-Content $claude $claudeEntry
+        }
         $saved=$env:CODEX_HOME,$env:CLAUDE_CONFIG_DIR,$env:PATH
         try {
             $env:CODEX_HOME=$env:CLAUDE_CONFIG_DIR=$env:PATH=$config.FullName
@@ -199,6 +221,26 @@ try {
         $open=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'Open Navigation')
         if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$open)){Invoke-Control 'Open Navigation'}
         Invoke-Control 'Settings'
+        if($hasServer){
+            foreach($client in 'Codex','Claude Code'){
+                $file,$contents=if($client -eq 'Codex'){$codex,$entry}else{$claude,$claudeEntry}
+                Invoke-Control "Install MCP server for $client"
+                $null=Find-Control "Connect $client to IndicoInk?"
+                $null=Find-Control "$client will be able to list your conferences, read and export your notes and slides, and add conferences using your saved credentials."
+                $null=Find-Control 'This access applies to all projects under your Windows account, even when IndicoInk is closed. To revoke access, choose Remove in Settings → MCP server and restart the client.'
+                $null=Find-Control 'Connect' -Button
+                Invoke-Control 'Cancel'
+                Start-Sleep -Milliseconds 500
+                if(Test-Path $file){throw "Cancel changed the $client registration."}
+                Invoke-Control "Install MCP server for $client"
+                $null=Find-Control "Connect $client to IndicoInk?"
+                # Simulate external registration while the dialog is open. No real CLI is on PATH.
+                Set-Content $file $contents
+                Invoke-Control 'Connect'
+                $null=Find-Control "Remove MCP server from $client"
+            }
+            Write-Output 'PASS MCP client disclosures, cancellation and recheck before registration.'
+        }
         function Start-McpRemoval($client){
             Invoke-Control "Remove MCP server from $client"
             $null=Find-Control "Remove MCP server from ${client}?"
@@ -299,6 +341,13 @@ try {
             Invoke-Control 'Conference actions'
             $request=$listener.AcceptTcpClientAsync()
             Invoke-Control 'Download talks'
+            $null=Find-Control 'Download' -Button
+            # Escape dismisses the dialog without invoking the background operation's Cancel.
+            Send-TestKey '{ESC}'
+            if($request.Wait(300)){throw 'Cancelled download contacted the server.'}
+            Invoke-Control 'Conference actions'
+            Invoke-Control 'Download talks'
+            Invoke-Control 'Download'
             foreach($attempt in 1,2){
                 if(!$request.Wait(5000)){throw "Download attempt $attempt never started."}
                 $client=$request.Result
@@ -347,9 +396,19 @@ try {
                 $list.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
                     [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,$name))
             }
-            $first=Read-SlideItem $numbers 'Slide 1, annotated'
-            $middle=Read-SlideItem $numbers 'Slide 20'
-            if(!$middle -or $middle.Current.BoundingRectangle.Top -le $first.Current.BoundingRectangle.Top){throw 'Slide numbers did not wrap.'}
+            $null=Find-Control 'Show builds · 2 hidden'
+            if(Read-SlideItem $numbers 'Slide 20'){throw 'Hidden build appeared in slide numbers.'}
+            Invoke-Control 'Show builds · 2 hidden'
+            $null=Find-Control 'Show builds · 0 hidden'
+            # Toggling builds rebuilds the items. Wait for new containers to be laid out.
+            for($attempt=0;$attempt -lt 50;$attempt++){
+                $first=Read-SlideItem $numbers 'Slide 1, annotated'
+                $middle=Read-SlideItem $numbers 'Slide 20'
+                if($first -and $middle -and !$first.Current.BoundingRectangle.IsEmpty -and
+                    $middle.Current.BoundingRectangle.Top -gt $first.Current.BoundingRectangle.Top){break}
+                Start-Sleep -Milliseconds 100
+            }
+            if($attempt -eq 50){throw 'Slide numbers did not wrap.'}
             Capture-Review 'wrapped-numbers'
             Invoke-Element $middle
             Start-Sleep -Milliseconds 1000
@@ -360,11 +419,13 @@ try {
             foreach($from in 20,21){
                 $to=41-$from
                 Invoke-Control 'Slide tools and navigation'
-                Invoke-Control "Slide $from / 96"
-                $builds=Find-Control 'Show 2 incremental build(s)'
+                if($from -eq 20){Invoke-Control 'Show builds · 0 hidden'}
+                $builds=Find-Control 'Show builds · 1 hidden'
                 if($builds.GetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern).Current.ToggleState -ne 'Off'){
                     throw "Selecting slide $from revealed all builds."
                 }
+                if(Read-SlideItem $numbers "Slide $to"){throw "Build $to was not collapsed."}
+                Invoke-Control "Slide $from / 96"
                 $pageNumber=Find-Control 'Page number'
                 $pageNumber.GetCurrentPattern([System.Windows.Automation.RangeValuePattern]::Pattern).SetValue($to)
                 $null=Find-Control "Slide $to / 96"
@@ -416,10 +477,18 @@ try {
             Send-TestKey '{RIGHT}'
             Send-TestKey ' '
         } else {Invoke-Element $last}
-        $roll=(Find-Control 'SlideRoll' -ById).GetCurrentPattern([System.Windows.Automation.ScrollPattern]::Pattern)
-        for($i=0;$i -lt 50 -and $roll.Current.VerticalScrollPercent -lt 99;$i++){Start-Sleep -Milliseconds 100}
-        if($roll.Current.VerticalScrollPercent -lt 99){throw 'The animated jump did not reach the final slide.'}
         $null=Find-Control 'Slide 96 / 96'
+        # With only two visible pages, the last page can start well before 99% scroll.
+        $roll=Find-Control 'SlideRoll' -ById
+        $destination=Find-Control 'SlidePage96' -ById
+        for($i=0;$i -lt 50;$i++){
+            $visible=$destination.Current.BoundingRectangle
+            $viewport=$roll.Current.BoundingRectangle
+            if(!$visible.IsEmpty -and $visible.Height -gt 0 -and $visible.Top -ge $viewport.Top-2 -and
+                ($visible.Top -le $viewport.Top+2 -or $visible.Bottom -le $viewport.Bottom+2)){break}
+            Start-Sleep -Milliseconds 100
+        }
+        if($i -eq 50){throw 'The animated jump did not reach the final slide.'}
         Capture-Review 'long-deck-last-slide'
         foreach($name in 'Pen','Text','Eraser','Pan','Pen color','Pen thickness'){Assert-Visible $name}
         if($KeyboardNavigator){Tab-To 'Back to agenda';Send-TestKey '{ENTER}'} else {Invoke-Control 'Back to agenda'}
@@ -471,13 +540,31 @@ try {
                 if($range.Value -lt .49 -or $range.Value -gt .51 -or $notice.Current.Name -notmatch ' of '){throw 'Expected a half-full progress bar and both amounts.'}
                 $stream.Write($pdf,$half,$pdf.Length-$half)
             } finally {$client.Dispose()}
-            $null=Find-Control 'Slide 1 / 3'
+            $null=Find-Control 'No slides to show'
             if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$barCondition)){throw 'Download bar survived opening.'}
             $null=Find-Control 'No annotated slides yet.'
+            Invoke-Control 'Show all slides'
+            $null=Find-Control 'Slide 1 / 3'
             Invoke-Control 'Choose slide deck for Tracking workshop'
             Invoke-Control 'Conference slides'
             $null=Find-Control 'Slide 96 / 96'
-            Write-Output 'PASS deck switching from agenda and reader, delayed download feedback, and saved reading position.'
+            Invoke-Control 'Back to agenda'
+            $null=Find-Control 'Conference day'
+            Invoke-Control 'Tracking workshop'
+            $null=Find-Control 'Slide 1 / 3'
+            Invoke-Control 'Back to agenda'
+            $null=Find-Control 'Conference day'
+            Invoke-Control 'Choose slide deck for Tracking workshop'
+            Invoke-Control 'Conference slides'
+            $null=Find-Control 'Slide 96 / 96'
+            Invoke-Control 'Choose slide deck for Tracking workshop'
+            $null=Find-Control 'Default deck · Supplementary slides'
+            Invoke-Control 'Set as default'
+            Invoke-Control 'Back to agenda'
+            $null=Find-Control 'Conference day'
+            Invoke-Control 'Tracking workshop'
+            $null=Find-Control 'Slide 96 / 96'
+            Write-Output 'PASS deck browsing preserves the default, explicit changes persist, delayed download feedback and saved reading position.'
         }
         Write-Output 'PASS navigation to the last annotated slide in a 96-page deck and return to agenda.'
         return
@@ -560,6 +647,12 @@ try {
         $talkMarkdown=Export-TestTalk
         if($talkMarkdown -match '### Note page'){throw 'An empty notebook was exported.'}
         Invoke-Control 'Back to agenda'
+        Invoke-Control 'Conference actions'
+        Invoke-Control 'Export event notes…'
+        $null=Find-Control 'Export' -Button
+        Invoke-Control 'Cancel'
+        Start-Sleep -Milliseconds 400
+        if(Test-Path (Join-Path $env:INDICOINK_NATIVE_DATA $eventFile)){throw 'Cancelled selection wrote an export.'}
         $conferenceMarkdown=Export-TestTalk -Event
         if ($talkMarkdown -notmatch '### Slide 1' -or $conferenceMarkdown -notmatch '### Slide 1'){throw 'Saved export missing annotation.'}
         Add-Type -AssemblyName System.Drawing.Common
@@ -818,11 +911,15 @@ try {
     if(!$number){throw 'Missing slide 2 in the persistent navigator.'}
     Invoke-Element $number
     $null=Find-Control 'Slide 2 / 3'
-    # Let animated navigation finish before changing the length of the slide list.
-    Start-Sleep -Milliseconds 450
+    # Wait for the animated jump to settle before changing the slide list.
+    Start-Sleep -Milliseconds 750
+    $null=Find-Control 'Slide 2 / 3'
     Invoke-Control 'Show only annotated slides'
     $null=Find-Control 'No annotated slides yet.'
     Invoke-Control 'Show only annotated slides'
+    # Wait for the empty roll to finish reflowing before checking its destination.
+    Start-Sleep -Milliseconds 450
+    $null=Find-Control 'Slide 2 / 3'
     Invoke-Control 'Previous page'
     $null=Find-Control 'Slide 1 / 3'
     $roll=Find-Control 'SlideRoll' -ById
@@ -947,6 +1044,14 @@ try {
         $editor=Find-Control 'Note text on page 1'
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('   ')
         (Find-Control 'Pen').SetFocus()
+        $null=Find-Control 'Slide 1'
+        Invoke-Control 'Undo'
+        Invoke-SavedNote 'Native export acceptance'
+        Send-EmptyEditKey '{ESC}'
+        Invoke-SavedNote 'Native export acceptance'
+        Send-EmptyEditKey '{ENTER}'
+        $null=Find-Control 'Slide 1'
+        Invoke-Control 'Undo'
         Invoke-SavedNote 'Native export acceptance'
         $editor=Find-Control 'Note text on page 1'
         $editor.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue("Edited note`r`nwith a second line")
@@ -956,13 +1061,24 @@ try {
         Invoke-Control 'Undo'
         Invoke-Control 'Redo'
         $null=Find-Control 'Slide 1, annotated'
+        Invoke-Control 'Next page'
+        $null=Find-Control 'Slide 2 / 3'
         Invoke-Control 'Show only annotated slides'
+        $null=Find-Control 'Slide 1 / 3'
+        if((Find-Control 'Next page').Current.IsEnabled){throw 'Filtered navigation exposes unmarked slides.'}
+        $hidden=$win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,
+            [System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::AutomationIdProperty,'SlidePage2'))
+        if($hidden -and !$hidden.Current.BoundingRectangle.IsEmpty){throw 'Slide 2 still occupies the annotated roll.'}
         Invoke-SavedNote "Edited note`nwith a second line"
         Invoke-Control 'Cancel note on page 1'
         Invoke-SavedNote "Edited note`nwith a second line"
         Invoke-Control 'Delete note on page 1'
         $null=Find-Control 'No annotated slides yet.'
+        $null=Find-Control 'No slides to show'
+        Assert-Visible 'Show all slides'
         Invoke-Control 'Undo'
+        $null=Find-Control 'Slide 1, annotated'
+        $null=Find-Control 'Slide 1 / 3'
     }
     Start-Sleep -Milliseconds 300
     if($Pointer){Invoke-Control 'Undo';Invoke-Control 'Redo'}
@@ -1004,7 +1120,7 @@ try {
         [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
         if((Find-Control 'Next reference slide').Current.IsEnabled){throw 'The reference deck did not inherit the slide filter.'}
         Invoke-Control 'Reference 1 / 3'
-        Invoke-Control 'Annotated slides only (list and arrows)'
+        Invoke-Control 'Annotated only'
         [System.Windows.Forms.SendKeys]::SendWait('{ESC}')
 
         Set-TestSize 579 405
@@ -1041,6 +1157,13 @@ try {
     $field.GetCurrentPattern([System.Windows.Automation.ValuePattern]::Pattern).SetValue('First notebook page')
     (Find-Control 'Pen').SetFocus()
     $null=Find-Control 'Page 1 / 2'
+    Invoke-SavedNote 'First notebook page'
+    Send-EmptyEditKey '{ENTER}'
+    $savedNote=[System.Windows.Automation.PropertyCondition]::new([System.Windows.Automation.AutomationElement]::NameProperty,'First notebook page')
+    if($win.FindFirst([System.Windows.Automation.TreeScope]::Descendants,$savedNote)){throw 'Cleared notebook note was restored.'}
+    Invoke-Control 'Undo'
+    $null=Find-Control 'First notebook page'
+    $null=Find-Control 'Page 1 / 2'
     if($ReviewDirectory){
         # In dark mode compare with inline-text-edit. All three actions should
         # be legible against the note paper before hovering on either surface.
@@ -1068,6 +1191,12 @@ try {
     (Find-Control 'Pen').SetFocus()
     $null=Find-Control 'Native notebook acceptance'
     $null=Find-Control 'Page 2 / 3'
+    Invoke-Control 'Previous reference slide'
+    $null=Find-Control 'Reference 1 / 3'
+    Invoke-Control 'Slide 2 on notebook page 2'
+    $null=Find-Control 'Reference 2 / 3'
+    Invoke-Control 'Previous reference slide'
+    $null=Find-Control 'Reference 1 / 3'
     Close-TestWindow
     Open-TestWindow
     Open-Deck
