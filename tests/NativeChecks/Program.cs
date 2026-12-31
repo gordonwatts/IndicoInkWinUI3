@@ -187,6 +187,7 @@ internal static class Program
         var fetch = new Payload(data);
         var slides = new Slides(db, new Network(_ => null, fetch));
         var b = new Book(uri, talk.Id, mat.Url);
+        ReaderSearchChecks.Run(Path.Combine(temp, "reader-search"));
         await CheckAccess(db, uri, data);
         var file = await slides.Fetch(b, mat, default);
         var doc = await Slides.Open(file);
