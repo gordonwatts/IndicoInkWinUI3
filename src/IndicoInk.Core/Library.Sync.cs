@@ -14,6 +14,7 @@ public sealed partial class Library
         CREATE TABLE IF NOT EXISTS sync_batches(id TEXT PRIMARY KEY, body TEXT NOT NULL, catalog INTEGER NOT NULL, pending INTEGER NOT NULL);
         CREATE INDEX IF NOT EXISTS sync_batch_pending ON sync_batches(pending);
         CREATE TABLE IF NOT EXISTS sync_heads(entity TEXT, id TEXT, PRIMARY KEY(entity,id));
+        CREATE INDEX IF NOT EXISTS sync_heads_id ON sync_heads(id);
         CREATE TABLE IF NOT EXISTS sync_superseded(entity TEXT, id TEXT, PRIMARY KEY(entity,id));
         CREATE TABLE IF NOT EXISTS sync_dirty(entity TEXT PRIMARY KEY, kind TEXT, event TEXT, talk TEXT);
         CREATE TABLE IF NOT EXISTS sync_marks(
@@ -96,25 +97,6 @@ public sealed partial class Library
 
     public int PendingSync => Rows("SELECT count(*) FROM sync_log WHERE pending=1", r => r.GetInt32(0)).Single();
     public int WaitingSync => Rows("SELECT count(*) FROM sync_dirty", r => r.GetInt32(0)).Single();
-
-    // State 2 keeps unsupported edits in the local history without scheduling
-    // retries. Only current heads need attention. Use the displayed notebook
-    // page even when a subsequent import has moved it.
-    public List<string> LocalOnlyChanges() => Rows(
-        """
-        SELECT h.entity,m.page FROM sync_log l JOIN sync_heads h ON h.id=l.id
-        LEFT JOIN sync_marks m ON m.entity=h.entity AND m.id=json_extract(l.body,'$.Branch')
-        WHERE l.pending=2
-        """,
-        r =>
-        {
-            var key = Parse<SyncKey>(r.GetString(0));
-            var talk = key.Talk == "" ? "" : $", talk {key.Talk}";
-            var page = key.Deck == Book.Notebook
-                ? $", notebook page {(r.IsDBNull(1) ? key.Position : r.GetInt32(1))}"
-                : key.Slide > 0 ? $", slide {key.Slide}" : "";
-            return $"{key.Kind} at {key.Event}{talk}{page}";
-        });
 
     public List<SyncFile> SyncOutbox(int limit)
     {

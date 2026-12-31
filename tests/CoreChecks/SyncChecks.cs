@@ -65,7 +65,7 @@ internal static class SyncChecks
                 && b.Marks(b.Open(book), 1).Single().Text == "A",
                 "valid edits, including 65,536 characters, publish independently of a rejected note");
             check(a.Marks(id, 1).Single().Text == tooLong.Text && a.PendingSync == 0
-                && a.SyncOutbox(8).Count == 0 && a.LocalOnlyChanges().Single().Contains("notebook page 1"),
+                && a.SyncOutbox(8).Count == 0 && a.LocalOnlyChanges().Single().Location.Contains("notebook page 1"),
                 "an oversized note stays local with an actionable warning and no retry loop");
         }
         using (var a = new Library(left))
@@ -205,6 +205,7 @@ internal static class SyncChecks
             check((await Exchange(new(folder, null, Pairing: PairingMode.Preview))).Workspace == workspace
                 && (await FolderSync.Run(executable, new(folder, null, Pairing: PairingMode.Create), ct)).Error != null,
                 "preview identifies an existing library and create cannot silently join it");
+            TalkWarningChecks.Run(root, conference, new(folder, workspace), check);
             CheckSparseAndOversizedNotes(root, conference, source, new(folder, workspace), check);
             var unrelated = Directory.CreateDirectory(Path.Combine(root, "unrelated")).FullName;
             var other = await Exchange(new(unrelated, null));
