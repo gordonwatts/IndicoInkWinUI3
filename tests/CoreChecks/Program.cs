@@ -191,6 +191,7 @@ Check(
     "nested conference and inherited schedule"
 );
 Check(talk.Materials.Single().IsSlide, "relative PDF attachment");
+await LinkedAgendaChecks.Run(ev, talk, Check);
 NestedTalkChecks.Run(url, Check);
 AgendaQueryChecks.Run(Check);
 var dir = Directory.CreateTempSubdirectory("IndicoInk-check").FullName;

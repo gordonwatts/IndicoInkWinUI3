@@ -129,7 +129,7 @@ public sealed partial class MainWindow
                 {
                     Remember();
                     if (name is "Bookmarks" or "Annotated") { Reveal(t); return; }
-                    if (linked) { OpenLinkedAgenda(t, false); return; }
+                    if (linked) { OpenLinkedAgenda(t); return; }
                     var material = DefaultDeck(t);
                     if (material == null && t.Materials.Count > 0) Details(t);
                     else SwitchWorkspace(t, material);
@@ -166,7 +166,9 @@ public sealed partial class MainWindow
                     : slideCount > 0 ? "Open slides" : t.Materials.Count > 0 ? "Open materials" : "Open notebook";
                 if (name is "Agenda" or "Search")
                 {
-                    if (linked)
+                    var target = linked ? LinkedAgendaRoute.DefaultTarget(t.LinkedAgenda) : AgendaTarget.Automatic;
+                    if (target == AgendaTarget.IndicoInk) primary = "Open in IndicoInk";
+                    if (target == AgendaTarget.Browser)
                     {
                         primary = "Open in browser";
                         lines.Children.Add(Row(new FontIcon { Glyph = "\uE8A7", FontSize = 14 }, Caption(primary)));
@@ -193,14 +195,18 @@ public sealed partial class MainWindow
                 }
                 var choices = new List<MenuFlyoutItemBase>();
                 if (linked)
-                    choices.Add(Command("Open in IndicoInk", () => OpenLinkedAgenda(t)));
+                    choices.Add(Command("Open in IndicoInk", () => OpenLinkedAgenda(t, AgendaTarget.IndicoInk)));
                 else
                     choices.Add(Command("Open notebook", () => { Remember(); SwitchWorkspace(t, null); }));
                 choices.Add(Command("Materials and details", () => { Remember(); Details(t); }));
                 if (name != "Agenda")
                     choices.Add(Command("Show on agenda", () => { Remember(); Reveal(t); }));
                 var url = linked && t.LinkedAgenda.Length > 0 ? t.LinkedAgenda : t.Url;
-                var browser = Command("Open in browser", () => Run(_ => Launch(url)));
+                var browser = Command("Open in browser", () =>
+                {
+                    if (linked) OpenLinkedAgenda(t, AgendaTarget.Browser);
+                    else Run(_ => Launch(url));
+                });
                 browser.Icon = new FontIcon { Glyph = "\uE8A7" };
                 choices.Add(browser);
                 choices.Add(Command("Copy URL", () => Copy(url)));
@@ -516,31 +522,24 @@ public sealed partial class MainWindow
         return view;
     }
 
-    private void OpenLinkedAgenda(Talk t, bool inApp = true)
+    private void OpenLinkedAgenda(Talk t, AgendaTarget target = AgendaTarget.Automatic)
     {
-        if (t.LinkedAgenda.Length > 0)
-        {
-            if (inApp) Run(ct => LoadAddress(t.LinkedAgenda, false, ct), "Opening linked agenda…");
-            else Run(_ => Launch(t.LinkedAgenda), "Opening linked agenda…");
-            return;
-        }
-        var parent = Links.Event(conference!.Url);
-        if (parent == null)
-        {
-            Details(t);
-            return;
-        }
+        var parentUrl = conference!.Url;
         Run(async ct =>
         {
-            var latest = await WithKey(() => Net.Event(parent, ct));
-            var link = latest.Talks.FirstOrDefault(item => item.Id == t.Id)?.LinkedAgenda;
-            if (string.IsNullOrWhiteSpace(link))
+            var route = await LinkedAgendaRoute.Resolve(t, parentUrl, target,
+                parent => WithKey(() => Net.Event(parent, ct)));
+            ct.ThrowIfCancellationRequested();
+            if (route == null)
             {
                 Details(t);
                 Report("The session has no linked agenda URL.");
                 return;
             }
-            if (inApp) await LoadAddress(link, false, ct); else await Launch(link);
+            if (route.Target == AgendaTarget.IndicoInk)
+                await LoadAddress(route.Url, false, ct);
+            else
+                await Launch(route.Url);
         }, "Opening linked agenda…");
     }
 
