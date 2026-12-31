@@ -8,7 +8,7 @@ public sealed partial class LibraryTools
 {
     private sealed record SearchResult(string ConferenceUrl, string ConferenceTitle, string Id,
         string Title, string Speaker, string Session, DateOnly? Date, string Start, string Zone,
-        bool Bookmarked, int Pages);
+        bool Bookmarked, int Pages, bool RemovedFromAgenda);
 
     [Description("Search saved talk metadata across conferences. Use ConferenceUrl and Id as url and talkId for export_notes. Dates are inclusive in each conference's time zone. Either date bound excludes unscheduled talks.")]
     public string SearchTalks(
@@ -68,7 +68,7 @@ public sealed partial class LibraryTools
                 if (date < first || date > last)
                     continue;
                 yield return new(url, conference.Title, talk.Id, talk.Title, talk.Speaker, talk.Session,
-                    date, talk.Start, conference.Zone, bookmarked, pages);
+                    date, talk.Start, conference.Zone, bookmarked, pages, talk.Archived);
             }
         }
     }

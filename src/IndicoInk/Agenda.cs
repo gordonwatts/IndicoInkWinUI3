@@ -152,7 +152,7 @@ public sealed partial class MainWindow
                 else if (slideCount == 0 && t.Materials.Count > 0) facts.Add("Materials");
                 if (counts.TryGetValue(t.Id, out var notes))
                     facts.Add(notes == 1 ? "1 annotated page" : $"{notes} annotated pages");
-                if (t.Archived) facts.Add("Removed upstream");
+                if (t.Archived) facts.Add("Removed from source agenda");
                 if (facts.Count > 0) lines.Children.Add(Caption(string.Join("  ·  ", facts)));
                 if (name is "Bookmarks" or "Annotated")
                     lines.Children.Add(Caption("Show on agenda"));
@@ -161,7 +161,7 @@ public sealed partial class MainWindow
                 card.HorizontalContentAlignment = HorizontalAlignment.Stretch;
                 card.HorizontalAlignment = HorizontalAlignment.Stretch;
                 card.Padding = new Thickness(8, 4, 4, 4);
-                Named(card, t.Title);
+                Named(card, t.Archived ? t.Title + ", removed from source agenda" : t.Title);
                 var primary = name is "Bookmarks" or "Annotated" ? "Show on agenda" : linked ? "Open linked agenda"
                     : slideCount > 0 ? "Open slides" : t.Materials.Count > 0 ? "Open materials" : "Open notebook";
                 if (name is "Agenda" or "Search")
@@ -460,15 +460,19 @@ public sealed partial class MainWindow
                 Populate();
             };
             DayButtons();
+            var summary = Command("Latest agenda changes…", () => ShowAgendaChanges(ev.Url));
             var source = More("Conference actions",
                 Command(AgendaSource.RefreshLabel(ev), () => RefreshAgenda(ev.Url)),
                 Command("Download talks", () => Run(Bulk)),
                 Command("Export event notes…", () => Run(ct => Export(null, ct))),
                 Command("Open event in browser", () => Run(_ => Launch(ev.Url))),
-                Command("Copy event URL", () => Copy(ev.Url)));
+                Command("Copy event URL", () => Copy(ev.Url)), summary);
             if (source.Flyout is MenuFlyout actions)
-                actions.Opening += (_, _) => ToolTipService.SetToolTip(actions.Items[0],
-                    Db.LastAgendaUpdate(ev.Url).Age(DateTimeOffset.UtcNow));
+                actions.Opening += (_, _) =>
+                {
+                    summary.IsEnabled = Db.LastAgendaChanges(ev.Url) != null;
+                    ToolTipService.SetToolTip(actions.Items[0], Db.LastAgendaUpdate(ev.Url).Age(DateTimeOffset.UtcNow));
+                };
             source.Content = "Event actions  ▾";
             top.Spacing = 5;
             top.Children.Add(Caption(string.Join("  ·  ", new[] { AgendaSource.Indicator(ev), ev.Dates,

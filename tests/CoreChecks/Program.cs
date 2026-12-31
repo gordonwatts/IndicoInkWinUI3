@@ -241,6 +241,7 @@ finally
 {
     Directory.Delete(dir, true);
 }
+AgendaChangesChecks.Run(Check);
 await AgendaUpdateChecks.Run(Check);
 var handler = new RedirectHandler();
 await RedirectedAgendaChecks.Run(Check);

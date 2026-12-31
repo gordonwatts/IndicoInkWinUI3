@@ -38,20 +38,27 @@ public sealed partial class Library
         r => new AgendaUpdate(DateTimeOffset.FromUnixTimeMilliseconds(r.GetInt64(0)), r.GetBoolean(1)), url)
         .SingleOrDefault();
 
-    public Conference SaveFetched(Conference incoming, bool refresh, DateTimeOffset now)
+    public Conference SaveFetched(Conference incoming, bool refresh, DateTimeOffset now, List<string>? removed = null)
     {
         Conference result = incoming;
         Atomic(() =>
         {
-            if (Get(incoming.Url) is not { } old || Json(old) != Json(incoming))
+            var old = Get(incoming.Url);
+            if (old == null || Json(old) != Json(incoming))
                 result = Save(incoming);
+            if (refresh && old != null && AgendaChanges.Compare(old, result, now) is { Any: true } changes)
+            {
+                Exec("INSERT OR REPLACE INTO agenda_changes VALUES($p0,$p1)", incoming.Url, Json(changes));
+                removed?.AddRange(changes.Removed);
+            }
             Exec("INSERT OR REPLACE INTO agenda_updates VALUES($p0,$p1,$p2)",
                 incoming.Url, now.ToUnixTimeMilliseconds(), refresh && now >= incoming.FetchedEnd);
         });
         return result;
     }
 
-    public Conference? ApplyOpeningRefresh(Conference saved, Conference incoming, DateTimeOffset now)
+    public Conference? ApplyOpeningRefresh(Conference saved, Conference incoming, DateTimeOffset now,
+        List<string>? removed = null)
     {
         // A delete, hide, sync import or newer manual refresh can win during the request.
         Conference? result = null;
@@ -60,7 +67,7 @@ public sealed partial class Library
             if (incoming.Url != saved.Url || Get(saved.Url) is not { } current || Json(current) != Json(saved)
                 || Rows("SELECT 1 FROM sync_hidden WHERE event=$p0", r => true, saved.Url).Any())
                 return;
-            var updated = SaveFetched(incoming, true, now);
+            var updated = SaveFetched(incoming, true, now, removed);
             if (Json(updated) != Json(saved)) result = updated;
         });
         return result;

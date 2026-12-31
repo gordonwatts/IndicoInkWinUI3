@@ -70,7 +70,7 @@ public sealed partial class LibraryTools(string folder, Network network)
             var counts = db.Counts(conference.Url);
             return JsonSerializer.Serialize(conference.Talks
                 .Where(t => !annotatedOnly || counts.ContainsKey(t.Id))
-                .Select(t => new { t.Id, t.Title, t.Speaker, t.Start, Pages = counts.GetValueOrDefault(t.Id) }));
+                .Select(t => new { t.Id, t.Title, t.Speaker, t.Start, RemovedFromAgenda = t.Archived, Pages = counts.GetValueOrDefault(t.Id) }));
         });
     }
 
@@ -192,7 +192,7 @@ public sealed partial class LibraryTools(string folder, Network network)
                 if (previous != page.Talk)
                 {
                     previous = page.Talk;
-                    await output.WriteLineAsync($"## {Heading(previous.Title)}\n\n{Heading(previous.Speaker)}\n");
+                    await output.WriteLineAsync($"## {Heading(previous.Title)}{(previous.Archived ? " (removed from source agenda)" : "")}\n\n{Heading(previous.Speaker)}\n");
                 }
                 if (source != page.Pdf)
                 {

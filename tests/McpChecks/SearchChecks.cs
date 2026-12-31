@@ -88,6 +88,22 @@ internal static class SearchChecks
         if (!markdown.Contains("Summer school") || !markdown.Contains("Opening") || !markdown.Contains("Note page 3"))
             throw new InvalidDataException("Search result exported the wrong notes");
 
+        desktop.Save(conference with { Talks = conference.Talks.Where(t => t.Id != "1").ToList() });
+        foreach (var tool in new[] { "search_talks", "list_talks" })
+        {
+            var json = tool == "search_talks"
+                ? await Call(tool, new { conferenceUrl = other })
+                : await Call(tool, new { url = other });
+            using var doc = JsonDocument.Parse(json);
+            if (!doc.RootElement.EnumerateArray().Single(t => t.GetProperty("Id").GetString() == "1")
+                .GetProperty("RemovedFromAgenda").GetBoolean())
+                throw new InvalidDataException($"Missing removal status in {tool}");
+        }
+        var archived = await Call("export_notes", new { url = other, talkId = "1",
+            markdownPath = Path.Combine(root, "removed.md") });
+        if (!File.ReadAllText(archived).Contains("Opening (removed from source agenda)"))
+            throw new InvalidDataException("Missing removal status in Markdown");
+
         foreach (var invalid in new object[] { new { limit = 0 }, new { limit = 201 }, new { offset = -1 },
             new { startDate = "2026-02-29" }, new { endDate = "7/8/2026" },
             new { startDate = "2026-07-09", endDate = "2026-07-08" }, new { conferenceUrl = other + "/" } })
