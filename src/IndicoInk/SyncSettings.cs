@@ -136,8 +136,10 @@ public sealed partial class MainWindow
                 ? "This version 1 library needs an upgrade before merging with your local notes and agendas. You’ll review that change next."
                 : create ? "This folder is empty. IndicoInk will create a shared library here."
                 : "Changes from this shared library will merge with your local notes and agendas."),
-            Label($"All local conferences will sync, including any hidden on this device. "
-                + $"Agendas: {totals.Agendas}   Bookmarks: {totals.Bookmarks}   Annotated pages: {totals.Pages}"),
+            Label("All local conferences will sync, including any hidden on this device. "
+                + "Conferences you open in the future will also synchronize automatically.\n"
+                + $"Agendas: {totals.Agendas}   Bookmarks: {totals.Bookmarks}   Annotated pages: {totals.Pages}\n\n"
+                + "The shared folder retains a history of changes, which may include previously edited or deleted content."),
             Label("Anyone who can read the folder can see your agendas, bookmarks, ink and text. "
                 + "People with write access can change or delete them. Shared deletions also remove "
                 + "matching local conferences when you join. Only use a folder you trust."),

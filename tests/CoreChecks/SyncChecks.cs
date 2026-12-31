@@ -202,7 +202,15 @@ internal static class SyncChecks
                 "canceling after a folder preview leaves the empty folder untouched");
             var workspace = (await Exchange(new(folder, null, Pairing: PairingMode.Create))).Workspace;
             check(workspace != Guid.Empty, "a separate process pairs a disposable folder");
-            check((await Exchange(new(folder, null, Pairing: PairingMode.Preview))).Workspace == workspace
+            var manifest = Path.Combine(folder, "workspace.json");
+            var originalManifest = await File.ReadAllBytesAsync(manifest, ct);
+            var entries = Directory.GetFileSystemEntries(folder).Order().ToArray();
+            var joinPreview = await Exchange(new(folder, null, Pairing: PairingMode.Preview));
+            var previewedManifest = await File.ReadAllBytesAsync(manifest, ct);
+            check(entries.SequenceEqual(Directory.GetFileSystemEntries(folder).Order())
+                && originalManifest.SequenceEqual(previewedManifest),
+                "canceling a join preview leaves the existing library and its manifest unchanged");
+            check(joinPreview.Workspace == workspace
                 && (await FolderSync.Run(executable, new(folder, null, Pairing: PairingMode.Create), ct)).Error != null,
                 "preview identifies an existing library and create cannot silently join it");
             TalkWarningChecks.Run(root, conference, new(folder, workspace), check);
