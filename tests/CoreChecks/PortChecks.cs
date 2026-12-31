@@ -7,6 +7,7 @@ internal static class PortChecks
     public static async Task Run(Action<bool, string> check)
     {
         await ConsentChecks(check);
+        await SetupChecks(check);
         var handler = new ExtractionHandler();
         var source = new Uri("https://workshop.example/schedule");
         var prefs = new Preferences { Endpoint = "https://extract.example:8443/v1" };
@@ -45,6 +46,53 @@ internal static class PortChecks
                 && handler.UsedToken,
             "web extraction uses the configured endpoint and accepts only source links"
         );
+    }
+
+    private static async Task SetupChecks(Action<bool, string> check)
+    {
+        var prefs = new Preferences { TrustedAgendaServices = ["https://api.openai.com/v1/responses"] };
+        var saved = new Conference("https://event.example/schedule", "Original", "", "", [], true);
+        foreach (var (route, source, previous) in new (string, Uri, Conference?)[]
+        {
+            ("direct", new("https://event.example/program?day=2"), null),
+            ("linked", new("https://linked.example/track?room=12"), null),
+            ("refresh", new(saved.Url), saved),
+        })
+        {
+            for (int stop = 1; stop <= 3; stop++)
+            {
+                var handler = new ExtractionHandler();
+                var steps = new List<string>();
+                var setup = new AgendaSetup(message =>
+                {
+                    check(message.Contains(source.AbsoluteUri) && message.Contains("charge")
+                        && message.Contains("page text and links")
+                        && message.Contains("talk IDs") == (previous != null), $"{route} setup disclosure");
+                    steps.Add("offer");
+                    return Task.FromResult(stop != 1);
+                }, () =>
+                {
+                    steps.Add("configure");
+                    return Task.FromResult<(Preferences, string)?>(stop == 2 ? null : (prefs, "test-only"));
+                });
+                try
+                {
+                    await WebAgenda.ConfirmImport(source, prefs, null, new Network(_ => null, handler), previous,
+                        message =>
+                        {
+                            check(message.Contains(source.AbsoluteUri) && !message.Contains("test-only"),
+                                $"{route} confirmation retains address without exposing key");
+                            steps.Add("confirm");
+                            return Task.FromResult(AgendaConsent.Cancel);
+                        }, _ => throw new Exception("Cancellation remembered."), default, handler, setup);
+                    throw new Exception("Canceled setup completed.");
+                }
+                catch (OperationCanceledException) { }
+                check(steps.SequenceEqual(new[] { "offer", "configure", "confirm" }.Take(stop))
+                    && handler.Requests == 0 && saved.Title == "Original",
+                    $"{route} setup cancellation at step {stop} leaves agenda intact and sends nothing");
+            }
+        }
     }
 
     private static async Task ConsentChecks(Action<bool, string> check)

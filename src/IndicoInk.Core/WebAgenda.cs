@@ -8,6 +8,10 @@ namespace IndicoInk.Core;
 
 public enum AgendaConsent { Cancel, Send, Always }
 
+public sealed record AgendaSetup(
+    Func<string, Task<bool>> Offer,
+    Func<Task<(Preferences Preferences, string Key)?>> Configure);
+
 public static class WebAgenda
 {
     public static string Key(Preferences p) =>
@@ -38,12 +42,26 @@ public static class WebAgenda
     public static async Task<Conference> ConfirmImport(
         Uri url, Preferences prefs, string? key, Network network, Conference? previous,
         Func<string, Task<AgendaConsent>> confirm, Action<string> remember,
-        CancellationToken ct, HttpMessageHandler? handler = null)
+        CancellationToken ct, HttpMessageHandler? handler = null, AgendaSetup? setup = null)
     {
         ct.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(key))
-            throw new InvalidOperationException(Disclosure(url, prefs, previous) +
-                "\n\nConfigure the AI service and API key in Settings → Webpage agenda extraction, then retry.");
+        {
+            var explanation = Disclosure(url, prefs, previous);
+            if (setup == null)
+                throw new InvalidOperationException(explanation +
+                    "\n\nConfigure the AI service and API key in Settings → Webpage agenda extraction, then retry.");
+            if (!await setup.Offer(explanation))
+                throw new OperationCanceledException();
+            ct.ThrowIfCancellationRequested();
+            var configured = await setup.Configure();
+            ct.ThrowIfCancellationRequested();
+            if (configured == null || string.IsNullOrWhiteSpace(configured.Value.Key))
+                throw new OperationCanceledException();
+            // Saving credentials is never authorization to send this page, even for a trusted endpoint.
+            prefs = configured.Value.Preferences with { TrustedAgendaServices = [] };
+            key = configured.Value.Key;
+        }
         // Consent covers the specific destination, not all services sharing a credential authority.
         var service = Endpoint(prefs).AbsoluteUri;
         if (!prefs.TrustedAgendaServices.Contains(service))
