@@ -88,7 +88,7 @@ public sealed partial class MainWindow : Window
         Writes = new(library.Folder, ScheduleFolderSync, ex =>
             Report("Edits are still in memory. Go back to retry saving before closing. " + ex.Message));
         Prefs = Db.Setting<Preferences>("preferences") ?? new();
-        Decks = new(Db, Net, VerifyPdf) { Report = Report };
+        Decks = new(Db, Net, VerifyPdf) { Report = Report, ConfirmPowerPoint = ConfirmConversion };
         Title = "IndicoInk";
         var icon = Path.Combine(AppContext.BaseDirectory, "Assets", "indicoink.ico");
         if (File.Exists(icon))
@@ -438,6 +438,17 @@ public sealed partial class MainWindow : Window
         Grid.SetRow(content, 1);
         g.Children.Add(content);
         return g;
+    }
+
+    private async Task<PowerPointChoice> ConfirmConversion()
+    {
+        var remember = new CheckBox { Content = "Don’t show this again" };
+        var content = Column(
+            Label("IndicoInk will use Microsoft PowerPoint installed on this device to create a PDF for reading and annotation. Animations, transitions and embedded video may be lost."),
+            remember);
+        if (!await Dialog("Convert presentation to PDF?", content, "Convert"))
+            return PowerPointChoice.Cancel;
+        return remember.IsChecked == true ? PowerPointChoice.Always : PowerPointChoice.Convert;
     }
 
     internal async Task<bool> Dialog(
