@@ -341,6 +341,13 @@ try {
             Invoke-Control 'Conference actions'
             $request=$listener.AcceptTcpClientAsync()
             Invoke-Control 'Download talks'
+            $null=Find-Control 'Download' -Button
+            # Escape dismisses the dialog without invoking the background operation's Cancel.
+            Send-TestKey '{ESC}'
+            if($request.Wait(300)){throw 'Cancelled download contacted the server.'}
+            Invoke-Control 'Conference actions'
+            Invoke-Control 'Download talks'
+            Invoke-Control 'Download'
             foreach($attempt in 1,2){
                 if(!$request.Wait(5000)){throw "Download attempt $attempt never started."}
                 $client=$request.Result
