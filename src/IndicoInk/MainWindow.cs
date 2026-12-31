@@ -917,23 +917,32 @@ public sealed partial class MainWindow : Window
             () => ConfigureAgendaAI(ct)));
     }
 
-    private async Task<T> WithKey<T>(Func<Task<T>> action)
+    internal Task<T> WithKey<T>(Func<Task<T>> action) =>
+        Net.WithToken(action, RequestToken, Credentials.Save);
+
+    private async Task<(string Token, bool Remember)?> RequestToken(KeyRequiredException denied, bool hadToken)
     {
+        var origin = denied.Origin.GetLeftPart(UriPartial.Authority);
+        var box = new PasswordBox { Header = "Indico access token" };
+        var remember = new CheckBox { Content = "Remember this token on this device", IsChecked = true };
+        var resource = denied.Resource.StartsWith("/export/event/", StringComparison.Ordinal)
+            ? "agenda for event " + Path.GetFileNameWithoutExtension(denied.Resource)
+            : "attachment " + denied.Resource;
+        var content = Column(
+            Label(hadToken
+                ? $"Your saved token didn’t grant access to the {resource} on {origin}. It may have expired or lack permission."
+                : $"The {resource} on {origin} requires access. IndicoInk will send the token to this site to retry."),
+            Label("Sign in to this Indico site and open API tokens in your account settings. Create a personal token with Classic API read access for agendas. If unavailable, contact the site administrator."),
+            box, remember,
+            Caption($"After a successful retry, Windows Credential Manager can store this token for agendas and downloads only on {origin} (same scheme, host and port). Remove it in Settings under Indico API keys."),
+            Caption("Uncheck to use it once without changing any saved token."));
         try
         {
-            return await action();
+            if (!await Dialog("Indico access required", Scroll(content), "Retry with token") ||
+                string.IsNullOrWhiteSpace(box.Password))
+                return null;
+            return (box.Password.Trim(), remember.IsChecked == true);
         }
-        catch (KeyRequiredException ex)
-        {
-            var box = new PasswordBox { Header = "API key for " + ex.Origin.Authority };
-            if (
-                !await Dialog("Private Indico resource", box, "Save key and retry")
-                || string.IsNullOrWhiteSpace(box.Password)
-            )
-                throw new OperationCanceledException();
-            Credentials.Save(ex.Origin.GetLeftPart(UriPartial.Authority), box.Password.Trim());
-            box.Password = "";
-            return await action();
-        }
+        finally { box.Password = ""; }
     }
 }
