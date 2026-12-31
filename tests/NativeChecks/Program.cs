@@ -12,6 +12,7 @@ internal static class Program
         var temp = Directory.CreateTempSubdirectory("IndicoInk-native-check").FullName;
         try
         {
+            CheckSlideFilter();
             string? ppt = null;
             if (args.Contains("--powerpoint"))
             {
@@ -25,6 +26,27 @@ internal static class Program
         {
             Directory.Delete(temp, true);
         }
+    }
+
+    private static void CheckSlideFilter()
+    {
+        var marks = new HashSet<int> { 2, 5 };
+        var filter = new SlideFilter(true, marks);
+        var pages = Enumerable.Range(1, 6);
+        if (!pages.Where(filter.Includes).SequenceEqual([2, 5]) ||
+            !pages.Select(filter.Select).SequenceEqual(new int?[] { 2, 2, 5, 5, 5, 5 }))
+            throw new Exception("Filtered navigation lost original slide numbers.");
+        marks.Remove(5);
+        if (filter.Select(5) != 2) throw new Exception("Deleted slide stayed visible.");
+        marks.Clear();
+        if (pages.Any(filter.Includes) || filter.Select(2) != null)
+            throw new Exception("Empty filter returned an unmarked slide.");
+        marks.Add(5);
+        if (filter.Select(2) != 5) throw new Exception("Undo did not restore a slide.");
+        var all = new SlideFilter(false, marks);
+        if (!pages.All(all.Includes) || all.Select(4) != 4)
+            throw new Exception("Show all slides did not restore exact navigation.");
+        Console.WriteLine("PASS annotated slide visibility, original indices, delete, empty, undo and show all.");
     }
 
     private static void CreatePresentation(string file)
