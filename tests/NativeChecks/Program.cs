@@ -168,6 +168,7 @@ internal static class Program
     {
         CheckDiagnosticLog(temp);
         CheckMcpSettings(temp);
+        await RevisionChecks.Run(temp);
         await SaveChecks.Run(temp);
         await AgendaSourceChecks.Run(Path.Combine(temp, "agenda-source"));
         foreach (int count in new[] { 2, 3 })

@@ -842,7 +842,10 @@ public sealed partial class MainWindow : Window
                             && old.Mime != mat.Mime
                             && annotated.Any(b => b.Book.Talk == t.Id && b.Book.Deck == mat.Url)
                         )
-                            await CheckVersion(new(saved.Url, t.Id, mat.Url), mat, ct);
+                        {
+                            var book = new Book(saved.Url, t.Id, mat.Url);
+                            await WithSlideRecovery(t, mat, book, ct, () => CheckVersion(book, mat, ct));
+                        }
                     }
                 }
             }

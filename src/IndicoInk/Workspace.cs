@@ -250,6 +250,8 @@ internal sealed partial class Workspace : IDisposable
         if (!Book.IsNotebook || Preferred() != null)
             actions.Children.Add(Btn(Book.IsNotebook ? "Open slides" : "Notebook",
                 () => Host.SwitchWorkspace(Talk, Book.IsNotebook ? Preferred() : null)));
+        if (material != null && referenceStart == null && Host.Db.AnnotatedVersions(Book).Any(v => v != Book))
+            actions.Children.Add(Btn("Open marked-up version", () => Host.ShowMarked(Talk, material, Book)));
         var export = Btn("Export talk notes…", () => Host.ExportTalk(Talk));
         ToolTipService.SetToolTip(export, "Save this talk’s annotated slides and notebook pages as Markdown");
         actions.Children.Add(export);
