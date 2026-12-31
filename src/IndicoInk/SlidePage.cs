@@ -41,6 +41,7 @@ internal sealed partial class SlidePage
         workspace = w;
         Number = n;
         this.ratio = ratio;
+        Surface = w.Book.IsNotebook ? WithMargin() : Frame;
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetName(Frame, "Slide " + n);
         Microsoft.UI.Xaml.Automation.AutomationProperties.SetAutomationId(Frame, "SlidePage" + n);
     }
@@ -51,6 +52,7 @@ internal sealed partial class SlidePage
             return;
         Frame.Width = width;
         Frame.Height = width * ratio;
+        if (tagScroll != null) tagScroll.Height = Frame.Height;
         Frame.Clip = new RectangleGeometry { Rect = new Rect(0, 0, width, Frame.Height) };
         if (ink != null)
         {
@@ -158,7 +160,8 @@ internal sealed partial class SlidePage
         if (ink != null)
         {
             ResetNotes();
-            marks = workspace.Host.Db.Marks(workspace.Id, Number);
+            marks = workspace.Book.IsNotebook ? workspace.Host.Db.NotebookMarks(workspace.Id, Number)
+                : workspace.Host.Db.Marks(workspace.Id, Number);
             Draw();
         }
     }
@@ -177,6 +180,7 @@ internal sealed partial class SlidePage
         placement = null;
         hotspots = null;
         Frame.Children.Clear();
+        margin?.Children.Clear();
         visuals.Clear();
         image = null;
         ink = null;
@@ -198,6 +202,7 @@ internal sealed partial class SlidePage
         visuals.Clear();
         foreach (var mark in marks)
             DrawMark(mark);
+        RefreshTags();
     }
 
     private void RemoveVisual(string id)
@@ -362,6 +367,7 @@ internal sealed partial class SlidePage
             Erase(p.Position);
             return;
         }
+        strokeAnchor = CaptureAnchor();
         points = [SampleOf(p)];
         preview = new Canvas { IsHitTestVisible = false };
         ink.Children.Add(preview);
@@ -477,7 +483,7 @@ internal sealed partial class SlidePage
             edits.AddRange(erased);
         else if (points.Count > 0)
             edits.Add(
-                new(Number, null, new(Mark.NewId(), workspace.Color, workspace.Thickness, points))
+                new(Number, null, new(Mark.NewId(), workspace.Color, workspace.Thickness, points, Anchor: strokeAnchor))
             );
         erasing = false;
         erased.Clear();
@@ -519,6 +525,7 @@ internal sealed partial class SlidePage
                     DrawMark(edit.After);
                 }
             }
+        RefreshTags(edits);
         workspace.MarkChanged(Number, marks.Count != 0);
         ReaderTrace.Log.Drawn(workspace.Id, Number);
     }

@@ -81,6 +81,11 @@ internal sealed record SyncRecord(
         if (Value == null)
             return;
         var mark = Read<Mark>(Value);
+        if (mark.Anchor is { } anchor && (Key.Deck != Book.Notebook
+            || anchor.LegacySlide is < 1 or > 10000
+            || (anchor.Source is { } link && (anchor.LegacySlide != null || !Address(link.Deck)
+                || !IsVersion(link.Version) || link.Slide is < 1 or > 10000))))
+            throw new InvalidDataException("Invalid notebook writing reference.");
         if (mark.Id != Key.Mark || mark.Color is not { Length: 7 } || mark.Color[0] != '#'
             || !mark.Color[1..].All(Uri.IsHexDigit) || !float.IsFinite(mark.Width) || mark.Width <= 0
             || !float.IsFinite(mark.TextWidth) || mark.Points == null || mark.Points.Count is < 1 or > 100000

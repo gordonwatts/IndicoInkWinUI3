@@ -29,6 +29,8 @@ Select **Full screen** in the talk header to hide the window chrome and read fro
 
 **Notebook** keeps a fresh page after the last page you write on. Scroll down or use the next-page arrow to continue. When a reference deck is available, the notebook and reference slide can both be annotated. The panes stack in portrait and sit side by side in landscape. Drag the divider or focus it and use the arrow keys to resize. **Export talk notes…** saves Markdown with embedded images from all annotated decks and written notebook pages for the talk. **Export event notes…** includes all talks with notes. After saving, choose **Open folder** to see the file.
 
+Notebook strokes and typed notes remember the slide and PDF version visible when you start writing. Tap a number in the left margin to reveal that slide, even if it is a hidden build. Use **…** beside the number to remove the tag or assign the displayed slide to that group of writing. Both actions support Undo. Browsing leaves existing tags alone. Older pages keep their original reference, and number-only references use the available deck.
+
 PowerPoint attachments require desktop PowerPoint for the initial conversion. Cached PDFs work offline.
 
 ## Local data and backups

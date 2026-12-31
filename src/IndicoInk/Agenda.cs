@@ -740,7 +740,7 @@ public sealed partial class MainWindow
     }
 
     private async Task OpenWorkspace(Talk t, Material? material, CancellationToken ct,
-        string? documentVersion = null, bool annotationsOnly = false)
+        string? documentVersion = null, bool annotationsOnly = false, NotebookAnchor? tag = null)
     {
         var ev = conference!;
         var version = navigationVersion;
@@ -791,7 +791,7 @@ public sealed partial class MainWindow
         }
         ct.ThrowIfCancellationRequested();
         if (navigationVersion != version) return;
-        var next = new Workspace(this, b, t, material, path);
+        var next = new Workspace(this, b, t, material, path) { RequestedTag = tag };
         try
         {
             await next.Initialize();
@@ -825,14 +825,14 @@ public sealed partial class MainWindow
         Report("");
     }
 
-    internal void LoadReference(Workspace source, Material material, string? version, bool repair) => Run(async ct =>
+    internal void LoadReference(Workspace source, Material material, string? version, bool repair, NotebookAnchor? tag) => Run(async ct =>
     {
         var book = source.Book with { Deck = material.Url, Version = version };
         if (repair)
             await WithKey(async () => { await Decks.RepairReference(book, material, ct); return true; });
         else
             await WithKey(() => Decks.Fetch(book, material, ct));
-        if (viewer == source) await OpenWorkspace(source.Talk, null, ct);
+        if (viewer == source) await OpenWorkspace(source.Talk, null, ct, tag: tag);
     });
 
     private string ReaderOrigin => section is "Search" or "Bookmarks" or "Annotated" ? section : "Agenda";
@@ -841,10 +841,10 @@ public sealed partial class MainWindow
 
     internal void BackToAgenda() => Show(ReaderOrigin);
 
-    internal void SwitchWorkspace(Talk t, Material? m) => Run(async ct =>
+    internal void SwitchWorkspace(Talk t, Material? m, NotebookAnchor? tag = null) => Run(async ct =>
     {
         viewer?.SavePosition();
-        if (await Writes.Flush()) await OpenWorkspace(t, m, ct);
+        if (await Writes.Flush()) await OpenWorkspace(t, m, ct, tag: tag);
     }, m == null ? "Opening notebook…" : "Opening " + m.Title + "…");
 
     internal void ExportTalk(Talk t) => Run(ct => Export(t, ct));
